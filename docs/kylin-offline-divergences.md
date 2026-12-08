@@ -10,7 +10,7 @@ himaps/ZCode 是 zai-org/ZCode 的 fork（不向上游 PR），为国产化离�
 | 移动端远程控制入口关闭 | `packages/desktop/src/renderer/src/main.tsx` `<Root>` | `webRemoteControlFeatureEnabled={false}`（现成 feature flag，Root.tsx 同时 gate 轮询） |
 | 个人信息弹窗【升级】菜单项移除 | `WorkspaceSidebarFooterUsageSummary.tsx`（UsageSummaryContent） | 删 upgrade `DropdownMenuItem`；`onUpgradeClick` prop 链路一并移除（footer / SettingsPage / project-sidebar）；composer 内其他升级入口未动 |
 | 个人信息弹窗【邀请好友】移除 | `WorkspaceSidebarFooter.tsx` | 删 rewards 菜单项 + `Gift`/`Badge` import + `useOpenRewards`；RewardsProvider/MarketingTouch 本体保留 |
-| 界面语言仅中文/英文 | `packages/shared/src/protocol.ts` `UI_ENABLED_LOCALES` | 两处下拉（`settingsPageHelpers.tsx`、`WorkspaceSidebarFooter.tsx`）消费白名单而非 `SUPPORTED_LOCALES`；上游新增语言资源继续随包、类型不变 |
+| 界面语言仅中文/英文 | `packages/shared/src/protocol.ts` `UI_ENABLED_LOCALES` | 两处下拉（`settingsPageHelpers.tsx`、`WorkspaceSidebarFooter.tsx`）消费白名单而非 `SUPPORTED_LOCALES`；上游新增语言资源继续随包、类型不变。4.2.0 起 `SUPPORTED_LOCALES` 扩为 10 种（新增 es-ES/pt-BR/id-ID/hi-IN/tr-TR），白名单不受影响；`i18n/LocaleSwitcher.tsx` 按 `SUPPORTED_LOCALES` 循环切换，目前仅导出未挂载。合并后核对：语言下拉不得出现中英文以外选项；上游若挂载 `LocaleSwitcher` 或新增语言选择入口，须改为消费 `UI_ENABLED_LOCALES` |
 | 语音输入组件移除 | `packages/ui/src/components/ai-elements/speech-input.tsx` | 文件删除（上游本就无挂载点，属孤儿组件；若上游将来挂载需重新评估） |
 | provider 登录引导关闭 | `packages/ui/src/lib/rootStartupGate.ts` `shouldEnableProviderAvailabilityLoginEntryGuard` | 固定返回 false：内网/离线使用不配置云端账号，跳过【输入 API Key / 暂时跳过】引导直达主界面；激活门禁（ActivationGate）独立负责激活拦截 |
 | 左下角【连接使用】入口移除 | `packages/ui/src/WorkspaceSidebarFooter.tsx` | ①删弹窗菜单末项【连接使用】（`app.login` 菜单项，点击会拉起云端账号登录，内网不可用）；②未登录时触发区仅保留头像，不显示"连接使用"文案（`getSidebarProfileBadge` 未登录 fallback 返回空串，span 条件渲染，aria-label 兜底 "ZCode"）；`onLogin` prop 类型保留但组件不再解构消费，传参无害（内网无账号登录入口）。合并后核对：菜单内不得再现 `app.login` 项，未登录 footer 不得出现 `sidebar.profile.notLoggedIn` 文案 |
@@ -20,12 +20,12 @@ himaps/ZCode 是 zai-org/ZCode 的 fork（不向上游 PR），为国产化离�
 | 托盘右键移除【检查更新】 | `packages/desktop/src/main/desktopTray.ts` | 删 production 分支的 检查更新 菜单项 + `ZCODE_PRODUCT_FLAVOR` import；保留 关于/导出日志/退出 及既有分隔。合并后核对：托盘菜单不得再现 `helpCheckForUpdates` 项 |
 | 原生菜单 Help→【问题上报】移除 | `packages/desktop/src/main/desktopApplicationMenu.ts` | 删 `helpFeedback` 菜单项（`DesktopCommandIds.OpenFeedback`）；保留 资源管理器/导出日志/清除数据 |
 | 任务右键/更多菜单【反馈问题】移除 | `TaskActionMenuContent.tsx`、`project-sidebar/grouped/task-context-menu-content.tsx` + 调用处 `TaskListItem`、`TaskListItemContextMenu`、`WorkspaceHeaderSections`、`grouped/task-row` | 删 `onOpenTaskFeedback` 菜单项及整条 prop/handler 链（含各 `handleOpenTaskFeedback`、`useFeedbackStore.openSubmit`、`buildTaskFeedbackDescription` 引用）。合并后核对：任务菜单不得再现 `taskList.feedback` 项 |
-| 错误/连接态【反馈】按钮移除 | `ChatErrorBanner.tsx`、`v4/SessionSubscriptionErrorPanel.tsx`、`remote-connection/RemoteConnectionConnectingStep.tsx` | 删各「反馈/反馈问题」按钮 + `handleOpenFeedback` + `openFeedbackSubmit` + 反馈描述构造器（`buildErrorFeedbackDescription`/`buildRemoteConnectionFeedbackDescription`）与相关 import；仅该按钮消费的 `ChatErrorBanner` `remoteKind` prop 及 `ConversationComposer` 对应 `useOptionalTabStore` 选择器一并移除；保留 复制日志/重连/重试 等本地动作。合并后核对：错误横幅/远端连接页不得再现 `chat.error.feedback`/`remoteConnection.feedback` 按钮 |
+| 错误/连接态【反馈】按钮移除 | `ChatErrorBanner.tsx`、`v4/SessionSubscriptionErrorPanel.tsx`、`remote-connection/RemoteConnectionConnectingStep.tsx` | 删各「反馈/反馈问题」按钮 + `handleOpenFeedback` + `openFeedbackSubmit` + 反馈描述构造器（`buildErrorFeedbackDescription`/`buildRemoteConnectionFeedbackDescription`）与相关 import；仅该按钮消费的 `ChatErrorBanner` `remoteKind` prop 及 `ConversationComposer` 对应 `useOptionalTabStore` 选择器一并移除；保留 复制日志/重连/重试 等本地动作。4.2.0 起上游给反馈提交附带会话 ID（`ChatErrorBanner` 新增 `feedbackSessionId` prop + `ConversationComposer` 透传、各 `handleOpenTaskFeedback` 加 `sessionId`），随反馈入口一并移除。合并后核对：错误横幅/远端连接页不得再现 `chat.error.feedback`/`remoteConnection.feedback` 按钮 |
 | quickpick【问题上报】指令移除 | `packages/ui/src/quickpick/quickPickCommands.ts` | 删 `id:"feedback"` 指令（`quickPick.command.feedback`）。合并后核对：quickpick 不得再现该指令 |
 | 激活屏配色：机器码品牌红 / 激活码绿 | `packages/ui/src/activation/ActivationGate.tsx` | 机器码（注册码）4 词 span 由 `text-foreground` 改 `text-[#cf3d4f]`（定制图标品牌红，同启动屏 Z 徽章）；激活码 `<Input>` 由 `text-[#cf3d4f]` 改 `text-success`（成功绿，随主题）。二者颜色区分：红=发给维护者的机器码，绿=回填的激活码。合并后核对：机器码须保留 `text-[#cf3d4f]`、激活码须保留 `text-success` |
 | Windows 启动左上/顶部黑闪修复 | `packages/desktop/src/main/desktopWindowChrome.ts` `buildDesktopWindowVisualOptions()` win32 分支 | win32 `backgroundColor` 由 `#00000000`（透明黑）改为不透明 `#1c1c1c` 并去掉 `backgroundMaterial:"acrylic"`，消除首帧前标题栏黑闪（代价：Windows 失去玻璃透明，改纯深色窗体，离线可接受）。仅改 win32，macOS/Linux 不动。合并后核对：win32 分支须保留不透明深色底 |
 | 模型设置仅保留自定义供应商 | `settings/ModelProviderSection.tsx`（`FORK_OFFLINE_HIDE_PRESET_PROVIDERS` 置空 `presetProviders`）、`model-provider-section/useModelProviderNavigation.ts`（`FORK_OFFLINE_HIDE_PRESET_NAV_GROUP` 过滤 preset 组）、`model-provider-section/ProviderTemplatePicker.tsx`（`FORK_OFFLINE_HIDE_PRESET_TEMPLATES` 隐藏厂商模板，只留「创建自定义供应商」卡片） | 内网无法连接厂商模型服务，隐藏预置厂商（Z.ai/BigModel + 套餐）；聊天模型选择走 service catalog，不受本设置 UI 影响。合并后核对：模型设置须只呈现自定义供应商 |
-| 分享功能整体移除 | `settings/settingsPageConfig.ts`（删 `shares` 段）、`lib/settingsNavigation.ts`（`SettingsSectionId` 去 `"shares"`）、`SettingsPage.tsx`（删 `SettingsShareManagement` 分支/导入/`onOpenTask`）、`root/types.ts`+`root/RootWorkspaceContent.tsx`+`root/WorkspaceSettingsLayer.tsx`+`root/useRootWorkspaceActions.ts`（删 `onOpenTask`/`handleOpenTaskFromSettings` 链）、`WorkspaceHeaderSections/WorkspaceHeaderActionSection.tsx`（删右上角 `ConversationShareMenu` 触发）、`v4/SessionPane.tsx`（`FORK_OFFLINE_DISABLE_CONVERSATION_SHARE` gate 会话内 `ConversationSharePopover`+选择面板） | 分享依赖云端分享服务器，内网不可用。`conversation-share-interaction/` 模块文件与 `ConversationShareMenu.tsx` 暂留为死代码（未删模块清单/architecture-policy，降低合并面）。合并后核对：设置无「分享管理」段、右上角无【分享会话】、会话内无分享气泡 |
+| 分享功能整体移除 | `settings/settingsPageConfig.ts`（删 `shares` 段）、`lib/settingsNavigation.ts`（`SettingsSectionId` 去 `"shares"`）、`SettingsPage.tsx`（删 `SettingsShareManagement` 分支与值导入；**保留** `onOpenTask` prop 及其类型导入 `SettingsShareTaskTarget`）、`WorkspaceHeaderSections/WorkspaceHeaderActionSection.tsx`（删右上角 `ConversationShareMenu` 触发）、`v4/SessionPane.tsx`（`FORK_OFFLINE_DISABLE_CONVERSATION_SHARE` gate 会话内 `ConversationSharePopover`+选择面板） | 分享依赖云端分享服务器，内网不可用。`conversation-share-interaction/` 模块文件与 `ConversationShareMenu.tsx` 暂留为死代码（未删模块清单/architecture-policy，降低合并面）。**`onOpenTask`/`handleOpenTaskFromSettings` 传参链保留**（`root/types.ts`、`RootWorkspaceContent.tsx`、`WorkspaceSettingsLayer.tsx`、`useRootWorkspaceActions.ts` 与上游一致）：它是「从设置页跳到指定会话」的纯本地导航，4.2.0 起上游「受管 worktree」设置页复用它从列表打开任务（3.18.2–4.0.0 期间曾因唯一使用者是分享管理而随分享一并删除，4.2.0 合并时恢复）。合并后核对：设置无「分享管理」段、右上角无【分享会话】、会话内无分享气泡；上述 4 个 root 文件须与上游一致 |
 | 设置移除「自动下载并安装更新」 | `settingsPageHelpers.tsx`（删 SettingsRow+props）、`SettingsPage.tsx`（state/水合/handler/传参）、`UpdateStatusDialog.tsx`（删勾选框+`Checkbox` import）、`UpdateStatusDialogController.tsx`（state/水效/handler/传参）、`settingsSearchIndex.ts`（删条目） | 内网无更新服务器，自动下载更新无意义。shared 的 `autoDownloadAndInstallUpdates` 字段与 `autoUpdater.ts` 读取保留（恒 false，无害）。合并后核对：设置/更新弹窗不得再现该开关 |
 | 设置移除「手机推送通知」 | `settingsPageHelpers.tsx`（删 SettingsRow+props）、`SettingsPage.tsx`（handler/传参）、`settingsSearchIndex.ts`（删条目） | 手机推送走云端 web-remote-relay，内网无 relay、且移动端远控入口已关（`webRemoteControlFeatureEnabled=false`），开关无意义。shared 的 `mobilePushEnabled` 字段保留（恒默认值，无害）。合并后核对：设置不得再现 `settings.mobilePush` 行 |
 
@@ -45,7 +45,7 @@ renderer main.tsx `<Root>` 的改动需保留我们的插入点。
 
 ## 4. 版本策略
 
-- **fork 构建版本 = `<上游基线>-fork.<n>`**（当前 `4.0.0-fork.1`）：deb/exe 版本随根
+- **fork 构建版本 = `<上游基线>-fork.<n>`**（当前 `4.2.0-fork.1`）：deb/exe 版本随根
   `package.json`，tag `kylin-v10sp1-aarch64-<ver>` 触发构建。`-fork.n` 后缀使 fork 版本
   与上游纯 `x.y.z` 版本**永不撞号**——见到的任何 `x.y.z-fork.n` 都明确是本仓库的自行
   升级构建（含 fork 功能：离线收敛、激活门禁、定制品牌等），不是上游发行版。
@@ -54,10 +54,19 @@ renderer main.tsx `<Root>` 的改动需保留我们的插入点。
   上游代码，再以合并后的新基线重新计版本（`<新上游基线>-fork.1` 起重新计数）。禁止以
   "版本号已达到/超过上游某版本"为由跳过合并。
   - **2026-11-24：上游跳过 3.19.x 直接发 4.0.0，已合并进 fork，基线由 3.18.2 换为
-    4.0.0，fork 序号重计为 `4.0.0-fork.1`。** 4.0.0 新增 preinstalled-tools（离线不可用，
-    见 §1 已 gate）、`package.json` `imports`（`#libreoffice/*` 等 6 组）、
+    4.0.0，fork 序号重计为 `4.0.0-fork.1`。** 4.0.0 新增 preinstalled-tools（**保留**，
+    见 §1）、`package.json` `imports`（`#libreoffice/*` 等 6 组）、
     `OFFICIAL_PROVIDER_TEMPLATE_IDS`、响应语言 `REPLY_LANGUAGE_MAX_LENGTH`、
     漏洞报告动态 URL（`useVulnerabilityReportUrl`）、更新菜单 `useDesktopUpdateMenu`、
     SessionPane 状态面板重定位（`statusCapsules`）——均按 §1 清单意图重放。
+  - **2026-12-08：上游跳过 4.1.x 直接发 4.2.0，已合并进 fork，基线由 4.0.0 换为
+    4.2.0，fork 序号重计为 `4.2.0-fork.1`。** 11 处冲突按 §1 清单意图重放：6 处是上游
+    给反馈提交加 `sessionId` 落在 fork 已删的反馈处理代码里（fork 侧保持删除）、
+    `package.json`（版本 + 新增 chokidar 补丁）、`SettingsPage`/`settingsPageConfig`
+    （去 `shares` 分支 + 保留上游新增「受管 worktree」分区）、`useRootWorkspaceActions`
+    （恢复 `onOpenTask` 链，见 §1 分享行）、`ConversationComposer`（`ChatErrorBanner`
+    透传）。4.2.0 其余离线相关变化：`SUPPORTED_LOCALES` 扩为 10 种（见 §1 语言行）、
+    新增本地能力「受管 worktree」「默认浏览器」「Chrome 扩展桥」「用 ZCode 打开」
+    「安装包验签」——均为本地功能，离线无碍，按上游原样保留。
 - 比较语义：semver/deb 中 `3.18.2-fork.1 < 3.18.3`，未来合并 `3.18.3` 基线后的构建
   版本号自然大于现有 fork 构建，安装升级路径正常。
