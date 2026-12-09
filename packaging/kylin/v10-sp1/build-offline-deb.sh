@@ -42,6 +42,19 @@ ln -s /opt/ZCode/zcode "$STAGING/usr/bin/zcode"
 chmod 4755 "$STAGING/opt/ZCode/chrome-sandbox"
 install -m 0755 "$SCRIPT_DIR/install-deps.sh" "$STAGING/opt/ZCode/offline-deps/install-deps.sh"
 
+# ---- zusage token 用量状态条载荷（功能层，vendored 于 packaging/kylin/v10-sp1/zusage/） ----
+# 缺失即构建失败（断言与下方 assert_entry 双保险）；postinst 负责注入，失败不阻塞 dpkg。
+ZUSAGE_SRC="$SCRIPT_DIR/zusage"
+ZUSAGE_FILES="inject-main.cjs overlay.js zusage.py usage_mcp.py patch_install.py install.py install_monitor.py usage.command.md LICENSE README.zh-CN.md config.json zusage-deb-driver.py PROVENANCE.md"
+for f in $ZUSAGE_FILES; do
+  [ -f "$ZUSAGE_SRC/$f" ] || { echo "E: zusage 载荷缺少 $f" >&2; exit 1; }
+done
+install -m 0644 $ZUSAGE_FILES "$STAGING/opt/ZCode/zusage/"
+# 用户直接执行的脚本必须带执行位（sudo repair / 用户 setup）
+install -m 0755 "$ZUSAGE_SRC/repair-asar.sh" "$ZUSAGE_SRC/setup-user-mcp.sh" "$STAGING/opt/ZCode/zusage/"
+mkdir -p "$STAGING/opt/ZCode/zusage/docs"
+install -m 0644 "$ZUSAGE_SRC/docs/design-notes.md" "$STAGING/opt/ZCode/zusage/docs/design-notes.md"
+
 # ---- 离线依赖闭包 ----
 deb_count=0
 for deb in "$CLOSURE_DIR"/*.deb; do
@@ -159,6 +172,9 @@ assert_entry "应用本体 /opt/ZCode/zcode" '\./opt/ZCode/zcode$'
 assert_entry "应用入口 app.asar" '\./opt/ZCode/resources/app\.asar$'
 assert_entry "chrome-sandbox" '\./opt/ZCode/chrome-sandbox$'
 assert_entry "依赖补齐脚本" '\./opt/ZCode/offline-deps/install-deps\.sh$'
+assert_entry "zusage 状态条载荷" '\./opt/ZCode/zusage/patch_install\.py$'
+assert_entry "zusage deb 驱动" '\./opt/ZCode/zusage/zusage-deb-driver\.py$'
+assert_entry "zusage 修复脚本" '\./opt/ZCode/zusage/repair-asar\.sh$'
 assert_entry "agent bundle (resources/glm)" '\./opt/ZCode/resources/glm/'
 assert_entry "内置搜索工具 (resources/tools)" '\./opt/ZCode/resources/tools/'
 # 符号链接行格式为 "./usr/bin/zcode -> /opt/ZCode/zcode"，不能锚定行尾

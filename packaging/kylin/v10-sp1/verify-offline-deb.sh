@@ -124,4 +124,42 @@ fi
 version_out=$(timeout 60 "$APP_DIR/zcode" --no-sandbox --version 2>&1 || true)
 say "--version 输出（信息）: ${version_out:-<empty>}"
 
-say "验证全部通过（新增 $added 包 / 升级 0 / 移除 0 / ldd 零 not found）"
+# ---- 8. zusage 状态条载荷与注入（功能层硬门禁：focal 容器恒有 python3 3.8） ----
+# postinst 已在第 4 步（dpkg --configure -a）运行：探测 python → 注入 asar。
+# 容器里注入未成功 = 载荷或驱动坏了，必须挡在发布前。
+ZU="$APP_DIR/zusage"
+if [ ! -f "$ZU/patch_install.py" ]; then
+  fail "zusage 载荷缺失: $ZU/patch_install.py"
+fi
+for f in inject-main.cjs overlay.js zusage.py usage_mcp.py patch_install.py install.py \
+         install_monitor.py usage.command.md LICENSE README.zh-CN.md config.json \
+         zusage-deb-driver.py repair-asar.sh setup-user-mcp.sh PROVENANCE.md docs/design-notes.md; do
+  [ -f "$ZU/$f" ] || fail "zusage 载荷缺少 $f"
+done
+ZP="$(command -v python3 || true)"
+[ -n "$ZP" ] || fail "验证容器没有 python3（focal 契约被破坏）"
+inj_rc=0
+"$ZP" - "$APP_DIR/resources/app.asar" > /tmp/zusage-inj.txt 2>&1 <<'PY' || inj_rc=1
+import importlib.util, pathlib, sys, re
+zdir = pathlib.Path("/opt/ZCode/zusage")
+spec = importlib.util.spec_from_file_location("pi", zdir / "patch_install.py")
+pi = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pi)
+pi.set_target(pathlib.Path(sys.argv[1]))
+pi.set_runtime(zdir)
+entry = pi.entry_bytes_of(pi.ASAR)
+print("injected" if re.search(pi.ZUSAGE_LINE_RE, entry) else "absent")
+PY
+[ "$inj_rc" -eq 0 ] || fail "zusage 注入状态检查执行失败: $(head -c 300 /tmp/zusage-inj.txt)"
+case "$(cat /tmp/zusage-inj.txt)" in
+  *injected*) say "zusage asar 注入已生效（postinst 成功）" ;;
+  *) fail "zusage asar 注入未生效（postinst 的 python 探测或注入失败）: $(head -c 300 /tmp/zusage-inj.txt)" ;;
+esac
+# Python 模块完整性：zusage.py 可导入（语法/标准库，含 sqlite3），不依赖 db 存在
+if ! "$ZP" -c 'import sys; sys.path.insert(0, "/opt/ZCode/zusage"); import zusage; print("zusage import ok")' >/tmp/zusage-import.log 2>&1; then
+  cat /tmp/zusage-import.log >&2
+  fail "zusage.py 导入失败（python 版本或标准库不满足）"
+fi
+say "zusage 载荷与注入验证通过（python: $ZP）"
+
+say "验证全部通过（新增 $added 包 / 升级 0 / 移除 0 / ldd 零 not found / zusage 注入生效）"
