@@ -68,5 +68,15 @@ renderer main.tsx `<Root>` 的改动需保留我们的插入点。
     透传）。4.2.0 其余离线相关变化：`SUPPORTED_LOCALES` 扩为 10 种（见 §1 语言行）、
     新增本地能力「受管 worktree」「默认浏览器」「Chrome 扩展桥」「用 ZCode 打开」
     「安装包验签」——均为本地功能，离线无碍，按上游原样保留。
+- **版本号须对齐两处文件**：bump 版本时除根 `package.json` 外，还须把根 `package-lock.json`
+  的 `version` 与 `packages[""].version` 一并改为 fork 版本。上游工程测试
+  `packages/desktop/test/desktopProductIdentity.test.ts`（「根锁文件的发布版本与构建版本一致」）
+  校验二者相等，其注释约定「合并上游发布提交只对齐当前版本，不恢复上游旧版本，也不重算
+  依赖锁」。该文件不被构建引用（构建走 pnpm），只改这两个字符串、不重算依赖。
+  3.18.2–4.0.0 各 fork 版本漏了这一步（当时推送时该测试未被选中执行而未暴露），
+  自 `4.2.0-fork.1` 起补齐。
+- **工程测试口径**：合并上游会选中全部工程规格，pre-push 按合同报告跳过（跳过≠通过）。
+  发布前显式运行 `pnpm test:engineering` 并按本机环境甄别失败；本机没有 mise/Node 24 时，
+  直接加载 `.ts` 的用例需加 `NODE_OPTIONS=--experimental-strip-types` 复核。
 - 比较语义：semver/deb 中 `3.18.2-fork.1 < 3.18.3`，未来合并 `3.18.3` 基线后的构建
   版本号自然大于现有 fork 构建，安装升级路径正常。
