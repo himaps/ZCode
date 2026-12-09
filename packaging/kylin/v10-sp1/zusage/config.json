@@ -1,0 +1,9 @@
+{
+  "python_path": "python3",
+  "activity_min_ms": 1500,
+  "heartbeat_ms": 30000,
+  "resident": true,
+  "hot_reload": true,
+  "context_window": 1000000,
+  "lang": "zh"
+}
