@@ -16,7 +16,7 @@ himaps/ZCode 是 zai-org/ZCode 的 fork（不向上游 PR），为国产化离�
 | 左下角【连接使用】入口移除 | `packages/ui/src/WorkspaceSidebarFooter.tsx` | ①删弹窗菜单末项【连接使用】（`app.login` 菜单项，点击会拉起云端账号登录，内网不可用）；②未登录时触发区仅保留头像，不显示"连接使用"文案（`getSidebarProfileBadge` 未登录 fallback 返回空串，span 条件渲染，aria-label 兜底 "ZCode"）；`onLogin` prop 类型保留但组件不再解构消费，传参无害（内网无账号登录入口）。合并后核对：菜单内不得再现 `app.login` 项，未登录 footer 不得出现 `sidebar.profile.notLoggedIn` 文案 |
 | 复制/导出默认不含思考过程（新增开关） | `packages/shared/src/protocol.ts`（`AppSettings.includeThinkingInCopy`）、`validationAppSettings.ts`、`v4/ConversationTurnRow.tsx` `resolveAssistantCopyText(unit, includeThinking)`、`v4/ConversationTurnGroup.tsx`、`v4/conversationRowContext.ts`、`v4/SessionPane.tsx`、`settingsPageHelpers.tsx` + `SettingsPage.tsx` + i18n `settings.includeThinkingInCopy` | 复制/导出（Copy 与「导出为 markdown」共用同一 `text`）默认只取 `latestAssistantTextRow`（最终答案），不含前面的工作日志/思考文本与「已工作/提示」汇总；设置「复制/导出时包含思考过程」默认关闭，开启后还原为合并整轮助手文本 + 计划正文（上游原行为）。合并后核对：`resolveAssistantCopyText` 双参 + `includeThinkingInCopy` 开关须保留 |
 | 右上角帮助菜单移除云端二级项 | `packages/ui/src/WorkspaceHelpMenuButton.tsx` | 删 用户社群 / 问题上报 / 提交漏洞 / 给产品提需求 / 检查更新 五项（4.0.0 起 提交漏洞改由 `useVulnerabilityReportUrl` 动态加载、检查更新改由 `useDesktopUpdateMenu`），保留 产品文档 / 导出日志 / 复制设备MID / 资源管理器 / **预装工具** / 关于；清理失效 icon（Users/MessageSquare/ShieldAlert/Lightbulb/RefreshCw）与 `useDesktopUpdateMenu`、`useVulnerabilityReportUrl`、`openFeatureRequest`、`handleOpenCommunity`。合并后核对：该菜单不得再现上述 5 项 |
-| 预装工具（preinstalled-tools）功能 + 帮助菜单入口均保留 | `packages/desktop/src/main/index.ts`（`spawnPreinstalledToolsProcess` 正常启动，**不 gate**）、`packages/ui/src/WorkspaceHelpMenuButton.tsx`（保留 4.0.0 新增「预装工具」菜单项 + `PreinstalledToolsDialog`） | 4.0.0 新增 LibreOffice/QPDF/Pandoc/Poppler/Python 预装工具（coordinator 进程 + IPC + 自动安装 + 帮助菜单入口 + `package.json` `imports` 6 组 + `scripts/preinstalled-tools`）。**用户明确要求功能与菜单入口都保留**（离线可用：可整目录复制 `~/.zcode/preinstalled-tools` 到离线机分发，见 §5）。合并后核对：帮助菜单须保留「预装工具」项（test id `workspace-help-menu-preinstalled-tools`）；main 内 `spawnPreinstalledToolsProcess` 不得被 fork flag gate |
+| 预装工具（preinstalled-tools）功能 + 帮助菜单入口均保留 | `packages/desktop/src/main/index.ts`（`spawnPreinstalledToolsProcess` 正常启动，**不 gate**）、`packages/ui/src/WorkspaceHelpMenuButton.tsx`（保留 4.0.0 新增「预装工具」菜单项 + `PreinstalledToolsDialog`） | 4.0.0 新增 LibreOffice/QPDF/Pandoc/Poppler/Python 预装工具（coordinator 进程 + IPC + 自动安装 + 帮助菜单入口 + `package.json` `imports` 6 组 + `scripts/preinstalled-tools`）。**用户明确要求功能与菜单入口都保留**（离线可用：可整目录复制 `~/.zcode/preinstalled-tools` 到离线机分发）。合并后核对：帮助菜单须保留「预装工具」项（test id `workspace-help-menu-preinstalled-tools`）；main 内 `spawnPreinstalledToolsProcess` 不得被 fork flag gate |
 | 托盘右键移除【检查更新】 | `packages/desktop/src/main/desktopTray.ts` | 删 production 分支的 检查更新 菜单项 + `ZCODE_PRODUCT_FLAVOR` import；保留 关于/导出日志/退出 及既有分隔。合并后核对：托盘菜单不得再现 `helpCheckForUpdates` 项 |
 | 原生菜单 Help→【问题上报】移除 | `packages/desktop/src/main/desktopApplicationMenu.ts` | 删 `helpFeedback` 菜单项（`DesktopCommandIds.OpenFeedback`）；保留 资源管理器/导出日志/清除数据 |
 | 任务右键/更多菜单【反馈问题】移除 | `TaskActionMenuContent.tsx`、`project-sidebar/grouped/task-context-menu-content.tsx` + 调用处 `TaskListItem`、`TaskListItemContextMenu`、`WorkspaceHeaderSections`、`grouped/task-row` | 删 `onOpenTaskFeedback` 菜单项及整条 prop/handler 链（含各 `handleOpenTaskFeedback`、`useFeedbackStore.openSubmit`、`buildTaskFeedbackDescription` 引用）。合并后核对：任务菜单不得再现 `taskList.feedback` 项 |
@@ -80,3 +80,26 @@ renderer main.tsx `<Root>` 的改动需保留我们的插入点。
   直接加载 `.ts` 的用例需加 `NODE_OPTIONS=--experimental-strip-types` 复核。
 - 比较语义：semver/deb 中 `3.18.2-fork.1 < 3.18.3`，未来合并 `3.18.3` 基线后的构建
   版本号自然大于现有 fork 构建，安装升级路径正常。
+
+## 5. 麒麟离线 deb 内置 zusage 状态条（`4.2.0-fork.2` 起）
+
+zusage（「ZCode Token 用量状态栏」，MIT）随离线 deb 分发：载荷在
+`packaging/kylin/v10-sp1/zusage/`（vendored，固定 commit 见该目录 `PROVENANCE.md`），
+postinst 自动探测 `python3`（≥3.8）并幂等注入 `resources/app.asar`；MCP 注册与
+`/usage` 命令为用户级可选件（`setup-user-mcp.sh` 一键启用）；Windows 侧随 Release
+附 `zusage-win-setup.zip` 手动安装。应用源码零改动，全部落点都在
+`packaging/kylin/`、`docs/kylin-*` 与 `.github/workflows/kylin-*`（fork-only，无合并冲突面）。
+设计全文与失败路径见 `docs/kylin-zusage-statusbar.md`，规范更新见
+`docs/kylin-v10-sp1-offline-deb.md`。
+
+- **构建期门禁（自动）**：`Check zusage preconditions` 步实测 asar 入口
+  `out/main/index.js` 存在 + fuses `EmbeddedAsarIntegrityValidation = false`，
+  任一不满足即挡下发布。
+- **合并上游后例行核对（手工）**：① `packages/desktop/package.json` 的 `main`
+  是否仍为 `out/main/index.js`；② 上游是否新增/收紧 fuses 配置（本仓库无显式
+  fuses 配置，与官方同管线）；③ 上游对 IPC 通道 `zcode:sync-active-task-session`
+  与 db 表（model_usage/turn_usage/tool_usage）的改动——影响面与设计文档的
+  失败路径表一致，属降级项，不挡合并。
+- **zusage 升级**：`git pull` 上游插件仓库（xhwxt/zcode-token-usage-statusbar）→
+  按 `PROVENANCE.md` 文件清单覆盖 `packaging/kylin/v10-sp1/zusage/` → 更新固定
+  commit → 重发 deb（postinst 幂等重注入；纯文本载荷，不新增 ELF、不受 glibc 门禁）。
