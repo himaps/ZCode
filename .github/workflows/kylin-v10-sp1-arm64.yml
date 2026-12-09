@@ -242,6 +242,29 @@ jobs:
           check app-asar "$unpacked/resources/app.asar" f
           check chrome-sandbox "$unpacked/chrome-sandbox" f
 
+      # ---- zusage 状态条前置门禁（功能层）：postinst 的 asar 注入必须两个前置都满足 ----
+      # ① asar 入口 out/main/index.js 存在（patch_install 的注入目标）；
+      # ② EmbeddedAsarIntegrityValidation fuse 为关（开启则被改写的 asar 无法启动）。
+      # 任一不满足即在此挡下发布（loud failure）；失败路径与兜底见 docs/kylin-zusage-statusbar.md。
+      - name: Check zusage preconditions (asar entry + fuses)
+        run: |
+          set -euo pipefail
+          ASAR="$UNPACKED_DIR/resources/app.asar"
+          ASAR_CLI=$(cd packages/desktop && node -p "require('path').resolve(require('path').dirname(require.resolve('@electron/asar/package.json')), 'bin', 'asar.js')")
+          if ! node "$ASAR_CLI" list "$ASAR" | grep -x 'out/main/index.js'; then
+            echo "E: asar 入口 out/main/index.js 缺失，zusage asar 注入不可行，发布阻断"
+            echo "::error title=zusage-entry ::asar 入口 out/main/index.js 缺失（上游改了入口结构？）；zusage 状态条不可用，见 docs/kylin-zusage-statusbar.md 失败路径"
+            exit 1
+          fi
+          echo "asar 入口 out/main/index.js 存在"
+          fuses_out=$(npx --yes @electron/fuses@1.0.0 list --bin "$UNPACKED_DIR/zcode" 2>&1 || true)
+          if ! printf '%s' "$fuses_out" | grep -q 'EmbeddedAsarIntegrityValidation = false'; then
+            echo "E: EmbeddedAsarIntegrityValidation 未关闭，zusage asar 注入不可行，发布阻断"
+            echo "::error title=zusage-fuses ::EmbeddedAsarIntegrityValidation 非 false（上游收紧了 fuse？），注入路线失效；输出: $(printf '%s' "$fuses_out" | head -c 300)"
+            exit 1
+          fi
+          echo "fuses EmbeddedAsarIntegrityValidation = false，zusage 注入前置满足"
+
       # ---- focal amd64 容器内下载 arm64 离线依赖闭包 ----
       # ubuntu:20.04 为冻结 tag（glibc 恒为 2.31.x），无 distrotwin 滚动 tag 漂移风险；
       # 如需更强复现性可再钉 digest。
@@ -285,6 +308,19 @@ jobs:
             exit 1
           fi
 
+      - name: Stage zusage-win-setup.zip (Windows 离线机手动安装)
+        # 麒麟 deb 侧走 postinst 自动注入；Windows exe 不动共享的 NSIS 配置，
+        # 改为 Release 资产 + 手动 install.py（离线机解压后 python install.py，需 Python 3.8+）。
+        run: |
+          set -euo pipefail
+          cd packaging/kylin/v10-sp1/zusage
+          zip -qr "$GITHUB_WORKSPACE/dist/kylin/zusage-win-setup.zip" \
+            inject-main.cjs overlay.js zusage.py usage_mcp.py patch_install.py \
+            install.py install_monitor.py usage.command.md LICENSE README.zh-CN.md docs/design-notes.md
+          sha256sum "$GITHUB_WORKSPACE/dist/kylin/zusage-win-setup.zip" \
+            > "$GITHUB_WORKSPACE/dist/kylin/zusage-win-setup.zip.sha256"
+          ls -la "$GITHUB_WORKSPACE/dist/kylin/zusage-win-setup.zip"
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -294,6 +330,8 @@ jobs:
             dist/kylin/*.sha256
             dist/kylin/glibc-scan-report.txt
             dist/kylin/closure-manifest.txt
+            dist/kylin/zusage-win-setup.zip
+            dist/kylin/zusage-win-setup.zip.sha256
           if-no-files-found: error
 
   windows:
@@ -471,7 +509,10 @@ jobs:
 
           - 目标系统：银河麒麟桌面 V10 SP1（2503）aarch64，glibc 2.31（focal 同源基线）
           - 产物：`ZCode-<版本>-kylin-v10-sp1-aarch64-glibc2.31-offline.deb`（应用本体 + 离线依赖闭包 + 补齐脚本）
-          - 已通过：GLIBC 符号门禁（<= 2.31）、focal arm64 容器安装验证、零升级断言（绝不升级系统组件）、ldd 零 not found
+          - 已通过：GLIBC 符号门禁（<= 2.31）、zusage 注入前置门禁（asar 入口 + fuses）、focal arm64 容器安装验证（含 zusage 注入状态）、零升级断言（绝不升级系统组件）、ldd 零 not found
+          - 状态条：zusage token 用量状态条随包内置——安装时自动注入 app.asar；目标机需 python3 (>= 3.8)，缺失则自动降级（应用不受影响，`sudo /opt/ZCode/zusage/repair-asar.sh` 可修复）
+          - 对话内查询（可选）：安装后由使用 ZCode 的普通用户执行 `/opt/ZCode/zusage/setup-user-mcp.sh`，启用 token_usage MCP 工具与 /usage 命令
+          - Windows 离线机：解压 `zusage-win-setup.zip` 后 `python install.py`（需 Python 3.8+）
           - 不适用于：麒麟 V10 原版（glibc 2.23）、x86_64 机器
 
           ### 安装
@@ -482,9 +523,11 @@ jobs:
           ```
           EOF
           sed -i "s/@VERSION@/${VERSION}/g" /tmp/release-notes.md
-          # 资产：deb + sha256 + Windows exe（bash 展开 glob）
+          # 资产：deb + sha256 + Windows exe + zusage 手动安装包（bash 展开 glob）
           assets=(dist/kylin/ZCode-*-kylin-v10-sp1-aarch64-glibc2.31-offline.deb \
             dist/kylin/ZCode-*-kylin-v10-sp1-aarch64-glibc2.31-offline.deb.sha256 \
+            dist/kylin/zusage-win-setup.zip \
+            dist/kylin/zusage-win-setup.zip.sha256 \
             dist/win/ZCode-*-win-x64.exe)
           for attempt in 1 2 3; do
             # 第一个位置参数必须是 TAG（tag 名），后跟资产；-R 显式指定仓库
