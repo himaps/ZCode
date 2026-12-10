@@ -6303,20 +6303,21 @@ export function SessionPane({
       progressSubscription.dispose();
       updateShareDockState(sessionId, { publishing: false });
     }
-  }, [
-    conversationShareService,
-    intl,
-    remoteSessionId,
-    sessionId,
-    shareDraft,
-    sharePublishing,
-    shareTitle,
-    snapshot?.logEpoch,
-    snapshot?.revision,
-    updateShareDockState,
-    workspaceIdentity,
-    workspacePath,
-  ]);
+    }, [
+      conversationShareService,
+      intl,
+      locale,
+      remoteSessionId,
+      sessionId,
+      shareDraft,
+      sharePublishing,
+      shareTitle,
+      snapshot?.logEpoch,
+      snapshot?.revision,
+      updateShareDockState,
+      workspaceIdentity,
+      workspacePath,
+    ]);
 
   const handleCopyPublishedShare = useCallback(async () => {
     if (!publishedShareUrl || !navigator.clipboard?.writeText) return false;
