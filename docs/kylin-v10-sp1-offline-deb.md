@@ -5,7 +5,7 @@
 - 交付物：`ZCode-<版本>-kylin-v10-sp1-aarch64-glibc2.31-offline.deb`（如 `ZCode-3.18.2-kylin-v10-sp1-aarch64-glibc2.31-offline.deb`；内部包名 `zcode_<version>_arm64.deb`，deb 格式；命名与 Windows 侧 `ZCode-<版本>-win-x64.exe` 对齐）。
 - 目标系统：银河麒麟桌面操作系统 V10 SP1（2503），**aarch64**，glibc **2.31**，GCC 9.3，上游血脉 **Ubuntu 20.04 (focal)**。
 - 包身份：生产 flavor（`ZCODE_ENV=production`，包名 `zcode`、可执行名 `zcode`，见 `packages/desktop/scripts/desktop-product-identity.mjs`）。
-- 离线 deb = 应用本体 + 运行时依赖闭包（`/opt/ZCode/offline-deps/*.deb`）+ 依赖补齐脚本（`install-deps.sh`）+ zusage token 用量状态条载荷（`/opt/ZCode/zusage/`，安装时自动注入 app.asar，设计见 `docs/kylin-zusage-statusbar.md`）。离线机是国产化场景常态，装完即可运行，不要求目标机联网。
+- 离线 deb = 应用本体 + 运行时依赖闭包（`/opt/ZCode/offline-deps/*.deb`）+ 依赖补齐脚本（`install-deps.sh`）+ zusage token 用量状态条载荷（`/opt/ZCode/zusage/`，app.asar 在构建期完成注入、出厂即生效，目标机零安装动作，设计见 `docs/kylin-zusage-statusbar.md`）。离线机是国产化场景常态，装完即可运行，不要求目标机联网。
 
 ## 版本矩阵与红线（不可协商）
 
@@ -41,17 +41,17 @@ GitHub Actions（`.github/workflows/kylin-v10-sp1-arm64.yml`），触发：
    - focal amd64 容器内下载 arm64 依赖闭包（`packaging/kylin/v10-sp1/collect-offline-closure.sh`）：以 `depends-seeds.txt` 为根，`apt-cache depends --recurse` 按 Depends 递归展开，剔除黑名单后 `apt-get download <pkg>:arm64` 逐包下载（重试 ×3），产出闭包 `.deb` 与清单。
    - `build-offline-deb.sh` 组装 deb：载荷 `/opt/ZCode`（含 `resources/glm` JS agent bundle、`resources/tools` ripgrep/bfs/ugrep、node-pty 预编译）、`/usr/bin/zcode` 符号链接、desktop 文件与 hicolor 图标、`chrome-sandbox` 4755；`Depends = libc6 (>= 2.31), libgcc-s1, libstdc++6 + seeds`（只声明真正的 ELF 依赖；dlopen 的运行库由闭包兜底、桌面环境必有）。`dpkg-deb --build --root-owner-group -Zgzip`。
    - **载荷自检**（构建后）：`dpkg-deb -c` 断言应用本体、app.asar、install-deps.sh、zusage 载荷、闭包（≥1 个 .deb）确实在包内；随后对载荷内全部 ELF 做全量 `GLIBC_` 符号扫描门禁（≤ 2.31）。曾发生过离线包漏拷应用本体只有闭包的事故，此检查是硬门禁。
-   - **zusage 注入前置门禁**（asar 入口 + fuses，功能层硬门禁）：`@electron/asar list` 断言入口 `out/main/index.js` 存在；`@electron/fuses list` 断言 `EmbeddedAsarIntegrityValidation = false`。任一不满足即阻断发布（注入路线整体失效，不允许静默出功能不可用的包；处置见 `docs/kylin-zusage-statusbar.md` §失败路径）。
-   - **zusage-win-setup.zip**：Windows 离线机手动安装资产（插件全套 + 安装器），随 Release 分发，不进 deb。
+   - **zusage 注入前置门禁**（asar 入口 + fuses，功能层硬门禁）：`@electron/asar list` 断言入口 `out/main/index.js` 存在；`@electron/fuses list` 断言 `EmbeddedAsarIntegrityValidation = false`。任一不满足即阻断发布（注入路线整体失效，不允许静默出功能不可用的包；处置见 `docs/kylin-zusage-statusbar.md` §失败路径）。门禁通过后由 **构建期注入步**（`Inject zusage status bar into app.asar`）执行 `inject-asar.mjs install --syntax-check`（幂等：strip 旧注入行 → 追加指向 `/opt/ZCode/zusage/inject-main.cjs` 的 dynamic import 行 → 重打包 → 结构自检 + 389MB 入口 ESM 语法自检）并 `check` 断言出厂状态——deb 内的 app.asar 出厂即带注入行。
+   - **无 Windows 手动安装资产**：zusage 载荷本期仅 deb 路径（Windows exe 未注入，见 release 说明与分歧清单 §5 后续项）。
 2. **verify（arm64 `ubuntu:20.04` 容器）**
    - runner 选择：`vars.ZCODE_ARM64_RUNNER`（仓库变量，如 `ubuntu-24.04-arm`）优先；未配置时默认 `ubuntu-latest` + QEMU binfmt 模拟 arm64。
-   - 流程（`verify-offline-deb.sh`）：安装前 `dpkg -l` 快照 → `dpkg -i` 离线 deb（依赖未满足属预期，断言载荷已解包）→ 执行 `install-deps.sh`（只装缺失）→ `dpkg --configure -a` 必须成功（证明 Depends 与闭包覆盖一致，postinst 在此真实运行）→ **零升级断言**（快照对比：只允许新增，任何升级/替换/删除即失败——ldd 抓不住"把 systemd 升级了"这类事故）→ **ldd 门禁**（`/opt/ZCode` 下全部 ELF 零 `not found`）→ 运行时冒烟：`ELECTRON_RUN_AS_NODE=1 zcode -e`（真机 arm64 为硬门禁；QEMU 下失败仅告警——模拟器崩溃不构成对真机的判负，如实标注）→ **zusage 断言**（postinst 已注入：asar 入口含注入行 + `zusage.py` 可导入；focal 容器恒有 python3 3.8，硬门禁）。
-3. **release（仅 tag）**：`gh release create`（重试 ×3），资产为 deb + sha256 + `zusage-win-setup.zip`（+sha256）+ Windows exe。
+   - 流程（`verify-offline-deb.sh`）：安装前 `dpkg -l` 快照 → `dpkg -i` 离线 deb（依赖未满足属预期，断言载荷已解包）→ 执行 `install-deps.sh`（只装缺失）→ `dpkg --configure -a` 必须成功（证明 Depends 与闭包覆盖一致，postinst 在此真实运行）→ **零升级断言**（快照对比：只允许新增，任何升级/替换/删除即失败——ldd 抓不住"把 systemd 升级了"这类事故）→ **ldd 门禁**（`/opt/ZCode` 下全部 ELF 零 `not found`）→ 运行时冒烟：`ELECTRON_RUN_AS_NODE=1 zcode -e`（真机 arm64 为硬门禁；QEMU 下失败仅告警——模拟器崩溃不构成对真机的判负，如实标注）→ **zusage 断言**（§8：载荷文件清单完整为硬门禁；其余 Node 检查全部经应用自带 `ELECTRON_RUN_AS_NODE` 运行时执行——node:sqlite 运行时门禁、出厂 asar 注入状态（`inject-asar.mjs check`）、查询核心导入、MCP stdio 握手；真机硬门禁，QEMU 仅告警。容器/目标机无需 python3/node 安装）。
+3. **release（仅 tag）**：`gh release create`（重试 ×3），资产为 deb + sha256 + Windows exe。
 
 ## 安装与卸载契约（目标机）
 
 - 常规安装：`sudo dpkg -i ZCode-*.kylin-v10-sp1-aarch64-glibc2.31-offline.deb`。麒麟桌面自带 GTK3/NSS 等依赖时直接配置完成；缺依赖时 dpkg 停在 unpacked，postinst 会安排 `install-deps.sh` 延迟补装（systemd）或提示手动执行。
-- postinst 同时完成 **zusage 状态条注入**（功能层，失败只告警不阻塞 dpkg）：探测 `python3`（≥3.8）→ 刷新 `/opt/ZCode/zusage/config.json` → 幂等注入 `resources/app.asar`。未检测到 python3 时状态条不启用，`sudo /opt/ZCode/zusage/repair-asar.sh` 修复；对话内查询（MCP + /usage）由普通用户按需执行 `/opt/ZCode/zusage/setup-user-mcp.sh`（用户级配置，root 不代劳）。设计全文见 `docs/kylin-zusage-statusbar.md`。
+- postinst **不做注入动作**（zusage 注入在构建期已完成，deb 出厂 app.asar 已带注入行），仅做一次低成本健康检查：出厂 asar 缺注入行时告警不阻塞 dpkg（应用本体不受影响，反馈构建侧）。对话内查询（MCP + /usage）由普通用户按需执行 `/opt/ZCode/zusage/setup-user-mcp.sh` 启用（注册经自带 Node 运行时完成，零目标机解释器依赖；用户级配置，root 不代劳）。设计全文见 `docs/kylin-zusage-statusbar.md`。
 - `install-deps.sh`：幂等；只装 `/opt/ZCode/offline-deps/` 内缺失包；结束后 ldd 复验主二进制，输出"全部就绪"或仍缺清单；结果进 `journalctl -u zcode-deps`。
 - 卸载：`sudo dpkg -r zcode`；用户数据（`~/.zcode`）保留，不清理（zusage 的 asar 注入行随载荷一并消失，无需单独处理）。
 - 沙箱：`chrome-sandbox` 以 4755 随包安装；postinst 兜底 chmod。
@@ -59,16 +59,16 @@ GitHub Actions（`.github/workflows/kylin-v10-sp1-arm64.yml`），触发：
 ## 所有者与事件顺序
 
 ```
-GitHub Actions build job ──产出──> 离线 deb（载荷 + 闭包 + install-deps.sh + zusage/）
+GitHub Actions build job ──产出──> 离线 deb（载荷 + 闭包 + install-deps.sh + zusage/ + 已注入的 app.asar）
                                         │ dpkg -i（目标机）
                                         ▼
-                       postinst（dpkg 锁内：断言/缓存刷新/zusage 注入/提示）
+                       postinst（dpkg 锁内：断言/缓存刷新/zusage 健康检查/提示）
                                         │ systemd-run --on-active=10
                                         ▼
                        install-deps.sh（锁外：只装缺失 → ldd 复验）
                                         │
                                         ▼
-                       verify job 语义：快照 → 装 → configure → 零升级 → ldd → 冒烟 → zusage 断言
+                       verify job 语义：快照 → 装 → configure → 零升级 → ldd → 冒烟 → zusage 断言（§8 出厂注入状态 + 自带 Node 运行时门禁）
 ```
 
 状态所有者：dpkg 数据库（目标机）是安装状态的唯一事实；`install-deps.sh` 不自建状态文件，每次按 dpkg-query 实时判定，天然幂等。
@@ -79,4 +79,4 @@ GitHub Actions build job ──产出──> 离线 deb（载荷 + 闭包 + inst
 - 默认 verify 走 QEMU；对真机的最强验证仍是在 `vars.ZCODE_ARM64_RUNNER` 配置原生 arm64 runner（或人工在麒麟机上 `dpkg -i` + `journalctl -u zcode-deps`）。
 - Release 资产上限 2GiB/文件；当前载荷规模接近但未超，若超限需拆分依赖闭包为独立资产。
 - 上游产物（AppImage/deb/rpm/pacman）不受本规范约束；本目录只服务麒麟 V10 SP1 aarch64 离线交付。
-- zusage 状态条：功能层依赖目标机 `python3`（≥3.8，focal 同源目标机自带 3.8）；缺失自动降级、`repair-asar.sh` 修复。注入路线的两个前置（asar 入口、fuses 关闭）为构建期硬门禁；上游若收紧 fuse 或改入口结构，门禁挡下发布后须与维护者对齐处置（捆绑 CPython + 原生移植属另一工作项），不允许加兜底分支静默出功能不可用的包。详见 `docs/kylin-zusage-statusbar.md`。
+- zusage 状态条：功能层**零目标机运行时依赖**——查询核心走 Electron 自带 Node 运行时的 `node:sqlite`，asar 注入在构建期完成（deb 出厂即带注入行，目标机零安装动作、升级无需重放、无 root 注入修复路径）。注入路线的两个前置（asar 入口、fuses 关闭）与入口语法自检为构建期硬门禁；上游若收紧 fuse、改入口结构或升级 Electron 导致 `node:sqlite` 不可用，门禁挡下发布后须与维护者对齐处置，不允许加兜底分支静默出功能不可用的包。详见 `docs/kylin-zusage-statusbar.md`。

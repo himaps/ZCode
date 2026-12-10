@@ -84,22 +84,35 @@ renderer main.tsx `<Root>` 的改动需保留我们的插入点。
 ## 5. 麒麟离线 deb 内置 zusage 状态条（`4.2.0-fork.2` 起）
 
 zusage（「ZCode Token 用量状态栏」，MIT）随离线 deb 分发：载荷在
-`packaging/kylin/v10-sp1/zusage/`（vendored，固定 commit 见该目录 `PROVENANCE.md`），
-postinst 自动探测 `python3`（≥3.8）并幂等注入 `resources/app.asar`；MCP 注册与
-`/usage` 命令为用户级可选件（`setup-user-mcp.sh` 一键启用）；Windows 侧随 Release
-附 `zusage-win-setup.zip` 手动安装。应用源码零改动，全部落点都在
+`packaging/kylin/v10-sp1/zusage/`（vendored 固定 commit，见该目录 `PROVENANCE.md`），
+**Node 移植版（零外部运行时）**：`resources/app.asar` 在 **CI 构建期** 经
+`inject-asar.mjs` 完成注入（deb 出厂即带注入行，目标机零安装动作，升级无需重放注入）；
+查询核心 `zusage-query.cjs` 在主进程内用 Electron 自带 Node 运行时的 `node:sqlite`
+只读查询应用自身 db，目标机**不需要**安装 python3/node；MCP 注册与
+`/usage` 命令为用户级可选件（`setup-user-mcp.sh` 一键启用，注册经自带
+`ELECTRON_RUN_AS_NODE` 运行时完成）；Windows 侧本期不随包（exe 路径延后）。
+应用源码零改动，全部落点都在
 `packaging/kylin/`、`docs/kylin-*` 与 `.github/workflows/kylin-*`（fork-only，无合并冲突面）。
 设计全文与失败路径见 `docs/kylin-zusage-statusbar.md`，规范更新见
 `docs/kylin-v10-sp1-offline-deb.md`。
 
-- **构建期门禁（自动）**：`Check zusage preconditions` 步实测 asar 入口
-  `out/main/index.js` 存在 + fuses `EmbeddedAsarIntegrityValidation = false`，
-  任一不满足即挡下发布。
+- **构建期门禁（自动）**：
+  - `Check zusage preconditions` 步实测 asar 入口 `out/main/index.js` 存在 + fuses
+    `EmbeddedAsarIntegrityValidation = false`，任一不满足即挡下发布。
+  - `Inject zusage status bar into app.asar (build time)` 步执行
+    `inject-asar.mjs install --syntax-check`（幂等：strip 旧行 → 追加 → 重打包 →
+    结构自检 + 入口 ESM 语法自检）并 `check` 断言出厂状态。
+  - `verify-offline-deb.sh` §8：载荷文件清单完整（硬门禁）；node:sqlite 运行时门禁、
+    出厂 asar 注入状态、查询核心导入、MCP stdio 握手均经应用自带 `ELECTRON_RUN_AS_NODE`
+    运行时执行（真机硬门禁，QEMU 仅告警）。
 - **合并上游后例行核对（手工）**：① `packages/desktop/package.json` 的 `main`
   是否仍为 `out/main/index.js`；② 上游是否新增/收紧 fuses 配置（本仓库无显式
   fuses 配置，与官方同管线）；③ 上游对 IPC 通道 `zcode:sync-active-task-session`
   与 db 表（model_usage/turn_usage/tool_usage）的改动——影响面与设计文档的
-  失败路径表一致，属降级项，不挡合并。
+  失败路径表一致，属降级项，不挡合并；④ Electron 大版本升级会换捆绑 Node，
+  需重跑 verify §8a 确认 `node:sqlite` 仍可用。
 - **zusage 升级**：`git pull` 上游插件仓库（xhwxt/zcode-token-usage-statusbar）→
-  按 `PROVENANCE.md` 文件清单覆盖 `packaging/kylin/v10-sp1/zusage/` → 更新固定
-  commit → 重发 deb（postinst 幂等重注入；纯文本载荷，不新增 ELF、不受 glibc 门禁）。
+  按 `PROVENANCE.md` 文件清单覆盖 `packaging/kylin/v10-sp1/zusage/`（Node 载荷为
+  fork 自研；上游原文件仅 `overlay.js`，查询语义基准是固定 commit 的 python 实现，
+  升级须重新做 python↔node 一致性验证）→ 更新固定 commit → 重发 deb
+  （构建期注入幂等；载荷为纯文本，不新增 ELF、不受 glibc 门禁、零目标机外部运行时）。

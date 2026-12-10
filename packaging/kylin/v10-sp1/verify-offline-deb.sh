@@ -124,42 +124,65 @@ fi
 version_out=$(timeout 60 "$APP_DIR/zcode" --no-sandbox --version 2>&1 || true)
 say "--version 输出（信息）: ${version_out:-<empty>}"
 
-# ---- 8. zusage 状态条载荷与注入（功能层硬门禁：focal 容器恒有 python3 3.8） ----
-# postinst 已在第 4 步（dpkg --configure -a）运行：探测 python → 注入 asar。
-# 容器里注入未成功 = 载荷或驱动坏了，必须挡在发布前。
+# ---- 8. zusage 状态条载荷与注入（功能层：注入在 CI 构建期完成，此处验证出厂状态） ----
+# 全部 Node 检查经应用自带 Node 运行时（ELECTRON_RUN_AS_NODE，与 §7 冒烟同机制），
+# 不依赖容器/目标机装 python3 或 node。文件清单缺失 = 硬失败；运行时检查在
+# QEMU 下未过只告警（模拟器判负不成立），真机硬门禁。
 ZU="$APP_DIR/zusage"
-if [ ! -f "$ZU/patch_install.py" ]; then
-  fail "zusage 载荷缺失: $ZU/patch_install.py"
-fi
-for f in inject-main.cjs overlay.js zusage.py usage_mcp.py patch_install.py install.py \
-         install_monitor.py usage.command.md LICENSE README.zh-CN.md config.json \
-         zusage-deb-driver.py repair-asar.sh setup-user-mcp.sh PROVENANCE.md docs/design-notes.md; do
+ZCODE="$APP_DIR/zcode"
+for f in inject-main.cjs overlay.js zusage-query.cjs usage-mcp.cjs register-mcp.cjs inject-asar.mjs \
+         usage.command.md LICENSE README.zh-CN.md config.json setup-user-mcp.sh PROVENANCE.md docs/design-notes.md; do
   [ -f "$ZU/$f" ] || fail "zusage 载荷缺少 $f"
 done
-ZP="$(command -v python3 || true)"
-[ -n "$ZP" ] || fail "验证容器没有 python3（focal 契约被破坏）"
+say "zusage 载荷文件清单完整（Node 版，零外部运行时）"
+
+# 8a. 运行时门禁：自带运行时须有 node:sqlite（查询核心 zusage-query.cjs 的依赖）
+sqlite_rc=0
+sqlite_out=$(timeout 180 env ELECTRON_RUN_AS_NODE=1 "$ZCODE" -e 'require("node:sqlite"); console.log("node-sqlite ok")' 2>&1) || sqlite_rc=$?
+if [ "$sqlite_rc" -eq 0 ] && printf '%s' "$sqlite_out" | grep -q 'node-sqlite ok'; then
+  say "zusage 运行时门禁通过: node:sqlite 可用"
+elif [ "$NATIVE" = "1" ]; then
+  fail "zusage 运行时门禁失败: node:sqlite 不可用（rc=$sqlite_rc out=$sqlite_out）"
+else
+  warn "zusage 运行时门禁在 QEMU 下未通过（rc=$sqlite_rc）；模拟器限制不构成对真机的判负"
+fi
+
+# 8b. asar 注入状态：deb 出厂 asar 必须带构建期注入行（构建期门禁在 workflow 已跑
+#     inject-asar.mjs install --syntax-check；此处只查状态，避免 389MB 入口语法复检）
 inj_rc=0
-"$ZP" - "$APP_DIR/resources/app.asar" > /tmp/zusage-inj.txt 2>&1 <<'PY' || inj_rc=1
-import importlib.util, pathlib, sys, re
-zdir = pathlib.Path("/opt/ZCode/zusage")
-spec = importlib.util.spec_from_file_location("pi", zdir / "patch_install.py")
-pi = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(pi)
-pi.set_target(pathlib.Path(sys.argv[1]))
-pi.set_runtime(zdir)
-entry = pi.entry_bytes_of(pi.ASAR)
-print("injected" if re.search(pi.ZUSAGE_LINE_RE, entry) else "absent")
-PY
+env ELECTRON_RUN_AS_NODE=1 timeout 300 "$ZCODE" "$ZU/inject-asar.mjs" check "$APP_DIR/resources/app.asar" > /tmp/zusage-inj.txt 2>&1 || inj_rc=1
 [ "$inj_rc" -eq 0 ] || fail "zusage 注入状态检查执行失败: $(head -c 300 /tmp/zusage-inj.txt)"
 case "$(cat /tmp/zusage-inj.txt)" in
-  *injected*) say "zusage asar 注入已生效（postinst 成功）" ;;
-  *) fail "zusage asar 注入未生效（postinst 的 python 探测或注入失败）: $(head -c 300 /tmp/zusage-inj.txt)" ;;
+  *injection:\ injected*) say "zusage asar 注入生效（构建期已注入，出厂状态正确）" ;;
+  *) fail "zusage asar 注入未生效（构建流水线注入步缺失或失败）: $(head -c 300 /tmp/zusage-inj.txt)" ;;
 esac
-# Python 模块完整性：zusage.py 可导入（语法/标准库，含 sqlite3），不依赖 db 存在
-if ! "$ZP" -c 'import sys; sys.path.insert(0, "/opt/ZCode/zusage"); import zusage; print("zusage import ok")' >/tmp/zusage-import.log 2>&1; then
-  cat /tmp/zusage-import.log >&2
-  fail "zusage.py 导入失败（python 版本或标准库不满足）"
+
+# 8c. 查询核心导入门禁：zusage-query.cjs 可加载（语法/模块解析/node:sqlite 引用；
+#     模块加载不碰 db，容器内无 ~/.zcode/cli/db 不影响）
+q_rc=0
+q_out=$(timeout 180 env ELECTRON_RUN_AS_NODE=1 "$ZCODE" -e 'const q=require("/opt/ZCode/zusage/zusage-query.cjs"); console.log("zusage-query ok", q.version, typeof q.snapshot, typeof q.toolUsageText)' 2>&1) || q_rc=$?
+if [ "$q_rc" -eq 0 ] && printf '%s' "$q_out" | grep -q 'zusage-query ok'; then
+  say "zusage 查询核心导入通过: $(printf '%s' "$q_out" | grep 'zusage-query ok')"
+elif [ "$NATIVE" = "1" ]; then
+  fail "zusage 查询核心导入失败（rc=$q_rc out=$q_out）"
+else
+  warn "zusage 查询核心导入在 QEMU 下未通过（rc=$q_rc）；模拟器限制不构成对真机的判负"
 fi
-say "zusage 载荷与注入验证通过（python: $ZP）"
+
+# 8d. MCP stdio 握手：usage-mcp.cjs 经自带运行时应答 initialize（协议接线验证；
+#     容器内无 db，tools/call 预期报 db not found，真实 db 查询验证在目标机由
+#     setup-user-mcp.sh 后的对话内 /usage 完成）
+mcp_rc=0
+mcp_out=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}' \
+  | timeout 180 env ELECTRON_RUN_AS_NODE=1 "$ZCODE" "$ZU/usage-mcp.cjs" 2>/dev/null) || mcp_rc=$?
+if [ "$mcp_rc" -eq 0 ] && printf '%s' "$mcp_out" | grep -q '"serverInfo"'; then
+  say "zusage MCP 握手通过（stdio initialize → serverInfo）"
+elif [ "$NATIVE" = "1" ]; then
+  fail "zusage MCP 握手失败（rc=$mcp_rc out=$(head -c 300 <<<"$mcp_out")）"
+else
+  warn "zusage MCP 握手在 QEMU 下未通过（rc=$mcp_rc）；模拟器限制不构成对真机的判负"
+fi
+
+say "zusage 载荷与出厂注入状态验证通过（自带 Node 运行时）"
 
 say "验证全部通过（新增 $added 包 / 升级 0 / 移除 0 / ldd 零 not found / zusage 注入生效）"

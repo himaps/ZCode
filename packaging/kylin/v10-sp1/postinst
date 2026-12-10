@@ -31,31 +31,19 @@ if command -v xdg-mime >/dev/null 2>&1; then
   xdg-mime default zcode.desktop x-scheme-handler/zcode >/dev/null 2>&1 || true
 fi
 
-# ---- zusage token 用量状态条（功能层：失败只告警，不阻塞应用安装；
-#      构建期门禁保证 fuse 关 + 入口存在，此处是运行期兜底路径） ----
-# 系统层注入（root）：探测 python3 (>=3.8) → 刷新 config.json → 幂等 asar 注入。
-# 用户层可选（MCP 注册 + /usage 命令）：由用户自行执行 $APP_DIR/zusage/setup-user-mcp.sh。
+# ---- zusage token 用量状态条（功能层：注入在 CI 构建期已完成（deb 内的
+#      app.asar 出厂即带注入行），目标机不做注入动作；此处仅低成本健康检查，
+#      失败只告警，不阻塞应用安装） ----
+# 用户层可选（对话内 MCP 查询 + /usage 命令，零目标机解释器依赖）：
+# 由用户自行执行 $APP_DIR/zusage/setup-user-mcp.sh。
 # 设计文档: docs/kylin-zusage-statusbar.md
 ZUSAGE_DIR="$APP_DIR/zusage"
-if [ -f "$ZUSAGE_DIR/patch_install.py" ]; then
-  ZP=""
-  for c in /usr/bin/python3 /usr/local/bin/python3; do
-    [ -x "$c" ] || continue
-    if "$c" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' 2>/dev/null; then
-      ZP="$c"
-      break
-    fi
-  done
-  [ -n "$ZP" ] || ZP=$(command -v python3 || true)
-  if [ -n "$ZP" ]; then
-    if "$ZP" "$ZUSAGE_DIR/zusage-deb-driver.py" install "$ZUSAGE_DIR" "$APP_DIR/resources/app.asar" "$ZP"; then
-      echo "I: zusage 状态条已注入 app.asar（python: $ZP）；重启 ZCode 生效"
-      echo "I: 对话内查询可选启用（普通用户执行）: $ZUSAGE_DIR/setup-user-mcp.sh"
-    else
-      echo "W: zusage 状态条注入失败（ZCode 本体不受影响）；修复: sudo $ZUSAGE_DIR/repair-asar.sh"
-    fi
+if [ -f "$ZUSAGE_DIR/inject-main.cjs" ] && [ -f "$APP_DIR/resources/app.asar" ]; then
+  if grep -q -- "[zusage] load failed" "$APP_DIR/resources/app.asar" 2>/dev/null; then
+    echo "I: zusage 状态条已随包内置（app.asar 构建期已注入）；重启 ZCode 生效"
+    echo "I: 对话内查询可选启用（普通用户执行）: $ZUSAGE_DIR/setup-user-mcp.sh"
   else
-    echo "W: 未检测到 python3 (>= 3.8)，zusage 状态条未启用；安装 python3 后: sudo $ZUSAGE_DIR/repair-asar.sh"
+    echo "W: app.asar 未见 zusage 注入行（构建流水线本应注入，请反馈构建侧）；ZCode 本体不受影响，状态条未启用"
   fi
 fi
 
