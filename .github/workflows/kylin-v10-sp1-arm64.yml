@@ -251,9 +251,21 @@ jobs:
           set -euo pipefail
           ASAR="$UNPACKED_DIR/resources/app.asar"
           ASAR_CLI=$(cd packages/desktop && node -p "require('path').resolve(require('path').dirname(require.resolve('@electron/asar/package.json')), 'bin', 'asar.js')")
-          if ! node "$ASAR_CLI" list "$ASAR" | grep -x 'out/main/index.js'; then
+          entry_list_rc=0
+          entry_list=$(node "$ASAR_CLI" list "$ASAR" 2>&1) || entry_list_rc=$?
+          if ! printf '%s\n' "$entry_list" | grep -qx 'out/main/index.js'; then
             echo "E: asar 入口 out/main/index.js 缺失，zusage asar 注入不可行，发布阻断"
             echo "::error title=zusage-entry ::asar 入口 out/main/index.js 缺失（上游改了入口结构？）；zusage 状态条不可用，见 docs/kylin-zusage-statusbar.md 失败路径"
+            # 诊断注解：区分「asar 里真没有入口」与「asar list 本身失败」（list rc、
+            # 列表头、resources 目录、desktop main 字段——run 65 首败无日志可读，
+            # 后续失败可凭注解定位，不必重跑全 job）
+            { echo "== asar list rc=$entry_list_rc (前 30 行)"
+              printf '%s\n' "$entry_list" | head -30
+              echo "== resources 目录 =="
+              ls -la "$UNPACKED_DIR/resources" 2>&1 | head -15
+              echo "== packages/desktop main 字段 =="
+              node -p "require('./packages/desktop/package.json').main"
+            } | awk '{ i++; gsub(/%/, "%25"); print "::error title=zusage-entry-diag-" i " ::" substr($0, 1, 280) }'
             exit 1
           fi
           echo "asar 入口 out/main/index.js 存在"
@@ -261,6 +273,8 @@ jobs:
           if ! printf '%s' "$fuses_out" | grep -q 'EmbeddedAsarIntegrityValidation = false'; then
             echo "E: EmbeddedAsarIntegrityValidation 未关闭，zusage asar 注入不可行，发布阻断"
             echo "::error title=zusage-fuses ::EmbeddedAsarIntegrityValidation 非 false（上游收紧了 fuse？），注入路线失效；输出: $(printf '%s' "$fuses_out" | head -c 300)"
+            # 诊断注解：unpacked 目录实况（zcode 二进制是否就位）
+            ls -la "$UNPACKED_DIR" 2>&1 | head -15 | awk '{ i++; gsub(/%/, "%25"); print "::error title=zusage-fuses-diag-" i " ::" substr($0, 1, 280) }'
             exit 1
           fi
           echo "fuses EmbeddedAsarIntegrityValidation = false，zusage 注入前置满足"
