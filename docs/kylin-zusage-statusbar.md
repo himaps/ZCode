@@ -13,7 +13,8 @@ ZCode 插件清单（`plugin.json`）是封闭枚举：只能贡献 mcp / skill 
 
 1. **asar 入口** `out/main/index.js` 存在（fork 的 `packages/desktop/package.json`
    `main` 字段，与上游同步演进）；
-2. **fuses** `EmbeddedAsarIntegrityValidation = false`（官方构建实测为关；若上游收紧
+2. **fuses** `EnableEmbeddedAsarIntegrityValidation` 为关（`electron-fuses read --app`
+   实测 4.2.0/Electron 44.7.0 官方二进制 = Disabled，RunAsNode = Enabled；若上游收紧
    则被改写的 asar 无法启动，注入路线整体失效）。
 
 两者都在 **构建期门禁** 中实测（`Check zusage preconditions` 步），不满足即挡下发布，
@@ -60,7 +61,8 @@ deb 装到 `/opt/ZCode/`（应用本体）+ `/opt/ZCode/zusage/`（状态条载�
 
 ```
 CI build（x64）  ──门禁──>  ① asar 入口 out/main/index.js 存在（@electron/asar list）
-                             ② fuses EmbeddedAsarIntegrityValidation = false（@electron/fuses）
+                             ② fuses EnableEmbeddedAsarIntegrityValidation = Disabled
+                               （npx -p @electron/fuses electron-fuses read --app zcode）
 CI build ──注入──>  inject-asar.mjs install /opt/ZCode/zusage --syntax-check
                              （幂等：strip 旧注入行 → 追加 → 重打包 → 结构自检
                               + 389MB 入口 ESM 语法自检；check 断言出厂状态）

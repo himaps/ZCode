@@ -97,8 +97,10 @@ zusage（「ZCode Token 用量状态栏」，MIT）随离线 deb 分发：载荷
 `docs/kylin-v10-sp1-offline-deb.md`。
 
 - **构建期门禁（自动）**：
-  - `Check zusage preconditions` 步实测 asar 入口 `out/main/index.js` 存在 + fuses
-    `EmbeddedAsarIntegrityValidation = false`，任一不满足即挡下发布。
+  - `Check zusage preconditions` 步实测 asar 入口 `out/main/index.js` 存在
+    （Node 归一化判定，分隔符方言无关）+ fuses `EnableEmbeddedAsarIntegrityValidation`
+    为 Disabled（`electron-fuses read --app`；4.2.0/Electron 44.7.0 官方二进制实测关、
+    RunAsNode 开），任一不满足即挡下发布。
   - `Inject zusage status bar into app.asar (build time)` 步执行
     `inject-asar.mjs install --syntax-check`（幂等：strip 旧行 → 追加 → 重打包 →
     结构自检 + 入口 ESM 语法自检）并 `check` 断言出厂状态。

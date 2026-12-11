@@ -295,15 +295,21 @@ jobs:
             exit 1
           fi
           echo "asar 入口 out/main/index.js 存在"
-          fuses_out=$(npx --yes @electron/fuses@1.0.0 list --bin "$UNPACKED_DIR/zcode" 2>&1 || true)
-          if ! printf '%s' "$fuses_out" | grep -q 'EmbeddedAsarIntegrityValidation = false'; then
-            echo "E: EmbeddedAsarIntegrityValidation 未关闭，zusage asar 注入不可行，发布阻断"
-            echo "::error title=zusage-fuses ::EmbeddedAsarIntegrityValidation 非 false（上游收紧了 fuse？），注入路线失效；输出: $(printf '%s' "$fuses_out" | head -c 300)"
-            # 诊断注解：unpacked 目录实况（zcode 二进制是否就位）
-            ls -la "$UNPACKED_DIR" 2>&1 | head -15 | awk '{ i++; gsub(/%/, "%25"); print "::error title=zusage-fuses-diag-" i " ::" substr($0, 1, 280) }'
+          # fuses 实测：bin 名是 electron-fuses（非包名）、子命令 read --app、
+          # 输出形态「EnableEmbeddedAsarIntegrityValidation is Disabled」——旧命令
+          # （npx 默认可执行 + list --bin + "= false"）从未真正执行过（run 69 实证），
+          # run 65-68 全部死在入口断言没走到这里。
+          fuses_out=$(npx --yes -p @electron/fuses@1.0.0 -- electron-fuses read --app "$UNPACKED_DIR/zcode" 2>&1 || true)
+          if ! printf '%s' "$fuses_out" | grep -q 'EnableEmbeddedAsarIntegrityValidation is Disabled'; then
+            echo "E: EnableEmbeddedAsarIntegrityValidation 未关闭，zusage asar 注入不可行，发布阻断"
+            echo "::error title=zusage-fuses ::EnableEmbeddedAsarIntegrityValidation 非 Disabled（上游收紧了 fuse？），注入路线失效；输出: $(printf '%s' "$fuses_out" | head -c 300)"
+            # 诊断注解：fuses 输出逐行 + unpacked 目录实况（zcode 二进制是否就位）
+            { printf '%s\n' "$fuses_out" | head -10
+              ls -la "$UNPACKED_DIR" 2>&1 | head -12
+            } | awk '{ i++; gsub(/%/, "%25"); print "::error title=zusage-fuses-diag-" i " ::" substr($0, 1, 280) }'
             exit 1
           fi
-          echo "fuses EmbeddedAsarIntegrityValidation = false，zusage 注入前置满足"
+          echo "fuses EnableEmbeddedAsarIntegrityValidation = Disabled，zusage 注入前置满足"
 
       # ---- zusage 构建期注入：仓库自带 Node 注入工具改写 app.asar（入口尾部追加
       #      dynamic import 行，指向目标机 /opt/ZCode/zusage/inject-main.cjs），

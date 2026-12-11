@@ -41,7 +41,17 @@ GitHub Actions（`.github/workflows/kylin-v10-sp1-arm64.yml`），触发：
    - focal amd64 容器内下载 arm64 依赖闭包（`packaging/kylin/v10-sp1/collect-offline-closure.sh`）：以 `depends-seeds.txt` 为根，`apt-cache depends --recurse` 按 Depends 递归展开，剔除黑名单后 `apt-get download <pkg>:arm64` 逐包下载（重试 ×3），产出闭包 `.deb` 与清单。
    - `build-offline-deb.sh` 组装 deb：载荷 `/opt/ZCode`（含 `resources/glm` JS agent bundle、`resources/tools` ripgrep/bfs/ugrep、node-pty 预编译）、`/usr/bin/zcode` 符号链接、desktop 文件与 hicolor 图标、`chrome-sandbox` 4755；`Depends = libc6 (>= 2.31), libgcc-s1, libstdc++6 + seeds`（只声明真正的 ELF 依赖；dlopen 的运行库由闭包兜底、桌面环境必有）。`dpkg-deb --build --root-owner-group -Zgzip`。
    - **载荷自检**（构建后）：`dpkg-deb -c` 断言应用本体、app.asar、install-deps.sh、zusage 载荷、闭包（≥1 个 .deb）确实在包内；随后对载荷内全部 ELF 做全量 `GLIBC_` 符号扫描门禁（≤ 2.31）。曾发生过离线包漏拷应用本体只有闭包的事故，此检查是硬门禁。
-   - **zusage 注入前置门禁**（asar 入口 + fuses，功能层硬门禁）：`@electron/asar list` 断言入口 `out/main/index.js` 存在；`@electron/fuses list` 断言 `EmbeddedAsarIntegrityValidation = false`。任一不满足即阻断发布（注入路线整体失效，不允许静默出功能不可用的包；处置见 `docs/kylin-zusage-statusbar.md` §失败路径）。门禁通过后由 **构建期注入步**（`Inject zusage status bar into app.asar`）执行 `inject-asar.mjs install --syntax-check`（幂等：strip 旧注入行 → 追加指向 `/opt/ZCode/zusage/inject-main.cjs` 的 dynamic import 行 → 重打包 → 结构自检 + 389MB 入口 ESM 语法自检）并 `check` 断言出厂状态——deb 内的 app.asar 出厂即带注入行。
+   - **zusage 注入前置门禁**（asar 入口 + fuses，功能层硬门禁）：asar 入口经
+     Node 归一化 `@electron/asar list` 判定 `out/main/index.js` 存在（条目行分隔符
+     方言无关）；fuses 经 `npx -p @electron/fuses electron-fuses read --app zcode`
+     断言 `EnableEmbeddedAsarIntegrityValidation` 为 Disabled（4.2.0 官方二进制实测；
+     同测 `RunAsNode` 为 Enabled——MCP 自带运行时路线的同源证据）。任一不满足即
+     阻断发布（注入路线整体失效，不允许静默出功能不可用的包；处置见
+     `docs/kylin-zusage-statusbar.md` §失败路径）。门禁通过后由 **构建期注入步**
+     （`Inject zusage status bar into app.asar`）执行 `inject-asar.mjs install
+     --syntax-check`（幂等：strip 旧注入行 → 追加指向 `/opt/ZCode/zusage/inject-main.cjs`
+     的 dynamic import 行 → 重打包 → 结构自检 + 389MB 入口 ESM 语法自检）并 `check`
+     断言出厂状态——deb 内的 app.asar 出厂即带注入行。
    - **无 Windows 手动安装资产**：zusage 载荷本期仅 deb 路径（Windows exe 未注入，见 release 说明与分歧清单 §5 后续项）。
 2. **verify（arm64 `ubuntu:20.04` 容器）**
    - runner 选择：`vars.ZCODE_ARM64_RUNNER`（仓库变量，如 `ubuntu-24.04-arm`）优先；未配置时默认 `ubuntu-latest` + QEMU binfmt 模拟 arm64。
