@@ -253,9 +253,11 @@ jobs:
           ASAR_CLI=$(cd packages/desktop && node -p "require('path').resolve(require('path').dirname(require.resolve('@electron/asar/package.json')), 'bin', 'asar.js')")
           entry_list_rc=0
           entry_list=$(node "$ASAR_CLI" list "$ASAR" 2>&1) || entry_list_rc=$?
-          # asar list 的条目行带路径分隔符前缀（CI 上 /out/main/index.js，Windows 上
-          # \out\main\index.js；run 66 实测 dump 证实前导斜杠），grep 须容忍任意前缀
-          if ! printf '%s\n' "$entry_list" | grep -qx '.\{0,1\}out/main/index.js'; then
+          # asar list 的条目行带路径分隔符前缀（CI 上 /out/main/index.js；run 66 dump
+          # 注解实测前导斜杠）。用可选前缀 + 行尾锚定的 ERE，不用整行精确匹配
+          # （run 65 的 grep -x 与 run 67 的 BRE 区间在 CI grep 下均误判，run 67
+          # 诊断注解已证实入口就在列表中——匹配模式必须最简）。
+          if ! printf '%s\n' "$entry_list" | grep -qE '(/)?out/main/index\.js$'; then
             echo "E: asar 入口 out/main/index.js 缺失，zusage asar 注入不可行，发布阻断"
             echo "::error title=zusage-entry ::asar 入口 out/main/index.js 缺失（上游改了入口结构？）；zusage 状态条不可用，见 docs/kylin-zusage-statusbar.md 失败路径"
             # 诊断注解：每条事实一行（每步注解上限 10 条，run 65/66 实测前 30 行
