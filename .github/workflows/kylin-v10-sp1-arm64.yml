@@ -253,19 +253,24 @@ jobs:
           ASAR_CLI=$(cd packages/desktop && node -p "require('path').resolve(require('path').dirname(require.resolve('@electron/asar/package.json')), 'bin', 'asar.js')")
           entry_list_rc=0
           entry_list=$(node "$ASAR_CLI" list "$ASAR" 2>&1) || entry_list_rc=$?
-          if ! printf '%s\n' "$entry_list" | grep -qx 'out/main/index.js'; then
+          # asar list 的条目行带路径分隔符前缀（CI 上 /out/main/index.js，Windows 上
+          # \out\main\index.js；run 66 实测 dump 证实前导斜杠），grep 须容忍任意前缀
+          if ! printf '%s\n' "$entry_list" | grep -qx '.\{0,1\}out/main/index.js'; then
             echo "E: asar 入口 out/main/index.js 缺失，zusage asar 注入不可行，发布阻断"
             echo "::error title=zusage-entry ::asar 入口 out/main/index.js 缺失（上游改了入口结构？）；zusage 状态条不可用，见 docs/kylin-zusage-statusbar.md 失败路径"
-            # 诊断注解：区分「asar 里真没有入口」与「asar list 本身失败」（list rc、
-            # 列表头、resources 目录、desktop main 字段——run 65 首败无日志可读，
-            # 后续失败可凭注解定位，不必重跑全 job）
-            { echo "== asar list rc=$entry_list_rc (前 30 行)"
-              printf '%s\n' "$entry_list" | head -30
-              echo "== resources 目录 =="
-              ls -la "$UNPACKED_DIR/resources" 2>&1 | head -15
-              echo "== packages/desktop main 字段 =="
-              node -p "require('./packages/desktop/package.json').main"
-            } | awk '{ i++; gsub(/%/, "%25"); print "::error title=zusage-entry-diag-" i " ::" substr($0, 1, 280) }'
+            # 诊断注解：每条事实一行（每步注解上限 10 条，run 65/66 实测前 30 行
+            # 被 node_modules 树占满后截断），关键行在前，便于不读日志定位。
+            entry_total=$(printf '%s\n' "$entry_list" | wc -l)
+            entry_idxjs=$(printf '%s\n' "$entry_list" | grep -E 'index\.js$' | grep -v node_modules | head -20 | tr '\n' ';')
+            entry_toplevel=$(printf '%s\n' "$entry_list" | grep -v node_modules | sed 's|/.*||;s|\\.*||' | sort -u | tr '\n' ',')
+            res_ls=$(ls -la "$UNPACKED_DIR/resources" 2>&1 | awk '{print $9}' | grep -v '^$' | tr '\n' ',')
+            main_field=$(node -p "require('./packages/desktop/package.json').main" 2>&1)
+            { echo "zusage-entry-diag: asar list rc=$entry_list_rc 条目数=$entry_total"
+              echo "zusage-entry-diag: 非 node_modules index.js: ${entry_idxjs:-<none>}"
+              echo "zusage-entry-diag: 非 node_modules 顶层: ${entry_toplevel:-<none>}"
+              echo "zusage-entry-diag: resources/: ${res_ls:-<none>}"
+              echo "zusage-entry-diag: packages/desktop main=$main_field"
+            } | awk '{ i++; gsub(/%/, "%25"); print "::error title=zusage-entry-diag-" i " ::" substr($0, 1, 300) }'
             exit 1
           fi
           echo "asar 入口 out/main/index.js 存在"
