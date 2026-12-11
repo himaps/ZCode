@@ -55,7 +55,11 @@ done
 # install 多源文件到目录目标时该目录必须已存在，否则报 "target ... is not a directory"
 # （run 71 实证：/tmp/tmp.*/opt/ZCode/zusage/ is not a directory）。
 mkdir -p "$STAGING/opt/ZCode/zusage"
-install -m 0644 $ZUSAGE_FILES "$STAGING/opt/ZCode/zusage/"
+# 源文件必须带 $ZUSAGE_SRC/ 前缀（run 72 实证：裸文件名在仓库根 cwd 下 cannot stat，
+# 仅 LICENSE 因根目录恰好同名而误拷）。逐文件安装，与上方检查循环一致。
+for f in $ZUSAGE_FILES; do
+  install -m 0644 "$ZUSAGE_SRC/$f" "$STAGING/opt/ZCode/zusage/"
+done
 # 用户直接执行的脚本必须带执行位
 install -m 0755 "$ZUSAGE_SRC/setup-user-mcp.sh" "$STAGING/opt/ZCode/zusage/"
 mkdir -p "$STAGING/opt/ZCode/zusage/docs"
