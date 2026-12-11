@@ -251,28 +251,47 @@ jobs:
           set -euo pipefail
           ASAR="$UNPACKED_DIR/resources/app.asar"
           ASAR_CLI=$(cd packages/desktop && node -p "require('path').resolve(require('path').dirname(require.resolve('@electron/asar/package.json')), 'bin', 'asar.js')")
-          entry_list_rc=0
-          entry_list=$(node "$ASAR_CLI" list "$ASAR" 2>&1) || entry_list_rc=$?
-          # asar list 的条目行带路径分隔符前缀（CI 上 /out/main/index.js；run 66 dump
-          # 注解实测前导斜杠）。用可选前缀 + 行尾锚定的 ERE，不用整行精确匹配
-          # （run 65 的 grep -x 与 run 67 的 BRE 区间在 CI grep 下均误判，run 67
-          # 诊断注解已证实入口就在列表中——匹配模式必须最简）。
-          if ! printf '%s\n' "$entry_list" | grep -qE '(/)?out/main/index\.js$'; then
+          # 入口判定：Node 归一化 asar CLI list 行后精确比对。条目行形态随平台方言
+          # （CI linux：/out/main/index.js；Windows：\out\main\index.js，全路径反斜杠），
+          # 归一化 = 去前导分隔符 + 全部分隔符统一为 /，不用 grep（run 65-68 连败教训：
+          # 整行匹配/分隔符方言/pipefail 各有暗坑）。判据与 inject-asar.mjs 的 asar
+          # header 解析同构（header JSON 里路径恒为 out/main/index.js，无分隔符前缀）。
+          entry_ok=0
+          node -e '
+            const { spawnSync } = require("node:child_process");
+            const [cli, asar] = process.argv.slice(1);
+            const r = spawnSync(process.execPath, [cli, "list", asar], { encoding: "utf8", maxBuffer: 128 * 1024 * 1024 });
+            if (r.status !== 0) { process.stderr.write(String(r.stderr || "").slice(0, 300)); process.exit(2); }
+            const norm = (l) => l.replace(/^[\\/]+/, "").replace(/[\\/]+/g, "/");
+            const lines = String(r.stdout || "").split(/\r?\n/).filter(Boolean);
+            const ok = lines.some((l) => norm(l) === "out/main/index.js");
+            console.log("asar entry check: rc=" + r.status + " entries=" + lines.length + " entry=" + (ok ? "present" : "ABSENT"));
+            process.exit(ok ? 0 : 1);
+          ' "$ASAR_CLI" "$ASAR" || entry_ok=$?
+          if [ "$entry_ok" -ne 0 ]; then
             echo "E: asar 入口 out/main/index.js 缺失，zusage asar 注入不可行，发布阻断"
             echo "::error title=zusage-entry ::asar 入口 out/main/index.js 缺失（上游改了入口结构？）；zusage 状态条不可用，见 docs/kylin-zusage-statusbar.md 失败路径"
-            # 诊断注解：每条事实一行（每步注解上限 10 条，run 65/66 实测前 30 行
-            # 被 node_modules 树占满后截断），关键行在前，便于不读日志定位。
-            entry_total=$(printf '%s\n' "$entry_list" | wc -l)
-            entry_idxjs=$(printf '%s\n' "$entry_list" | grep -E 'index\.js$' | grep -v node_modules | head -20 | tr '\n' ';')
-            entry_toplevel=$(printf '%s\n' "$entry_list" | grep -v node_modules | sed 's|/.*||;s|\\.*||' | sort -u | tr '\n' ',')
-            res_ls=$(ls -la "$UNPACKED_DIR/resources" 2>&1 | awk '{print $9}' | grep -v '^$' | tr '\n' ',')
-            main_field=$(node -p "require('./packages/desktop/package.json').main" 2>&1)
-            { echo "zusage-entry-diag: asar list rc=$entry_list_rc 条目数=$entry_total"
-              echo "zusage-entry-diag: 非 node_modules index.js: ${entry_idxjs:-<none>}"
-              echo "zusage-entry-diag: 非 node_modules 顶层: ${entry_toplevel:-<none>}"
-              echo "zusage-entry-diag: resources/: ${res_ls:-<none>}"
-              echo "zusage-entry-diag: packages/desktop main=$main_field"
-            } | awk '{ i++; gsub(/%/, "%25"); print "::error title=zusage-entry-diag-" i " ::" substr($0, 1, 300) }'
+            # 诊断注解：每条事实一行（每步注解上限 10 条，关键行在前），Node 归一化输出
+            node -e '
+              const { spawnSync } = require("node:child_process");
+              const fs = require("node:fs");
+              const [cli, asar, resDir, mainFieldPath] = process.argv.slice(1);
+              const r = spawnSync(process.execPath, [cli, "list", asar], { encoding: "utf8", maxBuffer: 128 * 1024 * 1024 });
+              const lines = String(r.stdout || "").split(/\r?\n/).filter(Boolean);
+              const norm = (l) => l.replace(/^[\\/]+/, "").replace(/[\\/]+/g, "/");
+              const idxjs = lines.filter((l) => norm(l).endsWith("index.js") && !norm(l).includes("node_modules")).slice(0, 20).join(";");
+              const top = [...new Set(lines.filter((l) => !norm(l).includes("node_modules")).map((l) => norm(l).split("/")[0]))].join(",");
+              let res = "<none>";
+              try { res = fs.readdirSync(resDir).join(","); } catch (e) {}
+              let mainField = "<none>";
+              try { mainField = JSON.parse(fs.readFileSync(mainFieldPath, "utf8")).main; } catch (e) {}
+              console.log("zusage-entry-diag: asar list rc=" + r.status + " 条目数=" + lines.length);
+              console.log("zusage-entry-diag: 非 node_modules index.js: " + (idxjs || "<none>"));
+              console.log("zusage-entry-diag: 非 node_modules 顶层: " + (top || "<none>"));
+              console.log("zusage-entry-diag: resources/: " + res);
+              console.log("zusage-entry-diag: packages/desktop main=" + mainField);
+            ' "$ASAR_CLI" "$ASAR" "$UNPACKED_DIR/resources" "packages/desktop/package.json" \
+              | awk '{ i++; gsub(/%/, "%25"); print "::error title=zusage-entry-diag-" i " ::" substr($0, 1, 300) }'
             exit 1
           fi
           echo "asar 入口 out/main/index.js 存在"
