@@ -51,6 +51,10 @@ ZUSAGE_FILES="inject-main.cjs overlay.js zusage-query.cjs usage-mcp.cjs register
 for f in $ZUSAGE_FILES; do
   [ -f "$ZUSAGE_SRC/$f" ] || { echo "E: zusage 载荷缺少 $f" >&2; exit 1; }
 done
+# 目标目录必须先建：上面第 33 行 mkdir -p 只建了 opt/ZCode，未建 zusage 子目录。
+# install 多源文件到目录目标时该目录必须已存在，否则报 "target ... is not a directory"
+# （run 71 实证：/tmp/tmp.*/opt/ZCode/zusage/ is not a directory）。
+mkdir -p "$STAGING/opt/ZCode/zusage"
 install -m 0644 $ZUSAGE_FILES "$STAGING/opt/ZCode/zusage/"
 # 用户直接执行的脚本必须带执行位
 install -m 0755 "$ZUSAGE_SRC/setup-user-mcp.sh" "$STAGING/opt/ZCode/zusage/"
