@@ -356,10 +356,14 @@ jobs:
               dist/kylin 2>&1 | tee dist/kylin/assemble.log; then
             echo "deliverable=dist/kylin/ZCode-${{ steps.version.outputs.version }}-kylin-v10-sp1-aarch64-glibc2.31-offline.deb" >> "$GITHUB_OUTPUT"
           else
+            # 注解诊断：关键词行 + 日志尾部兜底 + glibc 报告头（每步注解上限 10 条；
+            # run 70 实证：关键词 grep 全未命中时只有 report 三行，根因不可见）
             {
               echo "== keyword lines =="
-              grep -aE 'E: |超标|失败|error|缺少|Error' dist/kylin/assemble.log | tr -d '\r' | head -6
-              echo "== report top3 =="
+              grep -aE 'E: |超标|失败|error|缺少|Error' dist/kylin/assemble.log | tr -d '\r' | head -4
+              echo "== assemble.log tail =="
+              tail -12 dist/kylin/assemble.log | tr -d '\r'
+              echo "== glibc report top3 =="
               head -3 dist/kylin/glibc-scan-report.txt 2>/dev/null | tr -d '\r'
             } > /tmp/assemble-diag.txt
             head -10 /tmp/assemble-diag.txt | awk '{ i++; gsub(/%/, "%25"); print "::error title=assemble-diag-" i " ::" substr($0, 1, 400) }'
