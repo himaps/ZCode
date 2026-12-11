@@ -149,13 +149,19 @@ fi
 
 # 8b. asar 注入状态：deb 出厂 asar 必须带构建期注入行（构建期门禁在 workflow 已跑
 #     inject-asar.mjs install --syntax-check；此处只查状态，避免 389MB 入口语法复检）
+# 与 §7/§8a/§8c/§8d 一致：QEMU 下 Electron 内置 Node 无法完成 V8 引导
+# （x86→arm64 模拟下 node:electron/js2c/node_init 抛异常，run 73 实证），复检不可靠，
+# 故 QEMU 仅告警——注入正确性已由构建期 workflow 的 inject 步（x64 宿主真 node）硬门禁，
+# asar 内容自构建后不再变化，复检无新增判据；真机（NATIVE=1）仍硬判负。
 inj_rc=0
 env ELECTRON_RUN_AS_NODE=1 timeout 300 "$ZCODE" "$ZU/inject-asar.mjs" check "$APP_DIR/resources/app.asar" > /tmp/zusage-inj.txt 2>&1 || inj_rc=1
-[ "$inj_rc" -eq 0 ] || fail "zusage 注入状态检查执行失败: $(head -c 300 /tmp/zusage-inj.txt)"
-case "$(cat /tmp/zusage-inj.txt)" in
-  *injection:\ injected*) say "zusage asar 注入生效（构建期已注入，出厂状态正确）" ;;
-  *) fail "zusage asar 注入未生效（构建流水线注入步缺失或失败）: $(head -c 300 /tmp/zusage-inj.txt)" ;;
-esac
+if [ "$inj_rc" -eq 0 ] && grep -q 'injection: injected' /tmp/zusage-inj.txt; then
+  say "zusage asar 注入生效（构建期已注入，出厂状态正确）"
+elif [ "$NATIVE" = "1" ]; then
+  fail "zusage asar 注入状态检查失败（rc=$inj_rc out=$(head -c 300 /tmp/zusage-inj.txt)）"
+else
+  warn "zusage asar 注入状态检查在 QEMU 下未能完成（rc=$inj_rc）；注入已由构建期 workflow inject 步验证，模拟器判负不构成对真机的结论"
+fi
 
 # 8c. 查询核心导入门禁：zusage-query.cjs 可加载（语法/模块解析/node:sqlite 引用；
 #     模块加载不碰 db，容器内无 ~/.zcode/cli/db 不影响）
