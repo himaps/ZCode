@@ -254,6 +254,11 @@ function assertPackagedCuaHelper(context) {
 }
 const shouldEnableWindowsVsign =
   process.platform === "win32" && process.env.ZCODE_ENABLE_WINDOWS_SIGN === "1";
+// ZCode token 用量状态条（fork-only，仅 win32）：构建期把 zusage 载荷落 resources/zusage/ 并注入
+// app.asar 入口。仅由 kylin 离线流水线的 Windows 步显式置 ZCODE_ENABLE_ZUSAGE_INJECTION=1 时生效，
+// 上游与其它构建不设此 env → 完全惰性，不影响共享行为。
+const shouldInjectZusageStatusbar =
+  targetPlatform.os === "win32" && process.env.ZCODE_ENABLE_ZUSAGE_INJECTION === "1";
 const commandStdoutMaxBuffer = 64 * 1024 * 1024;
 // 产物后缀只标记后端环境（_TEST）；身份靠 productName 区分，生产后端的 Preview 包没有后缀。
 const desktopArtifactEnvSuffix = resolveDesktopArtifactSuffix(process.env);
@@ -807,6 +812,27 @@ export default {
       runTimedSync("afterPack:signWindowsUpdateSignature", () =>
         signWindowsHelper(context, WINDOWS_UPDATE_SIGNATURE),
       );
+    }
+    if (shouldInjectZusageStatusbar) {
+      // ZCode token 用量状态条（fork-only，见 shouldInjectZusageStatusbar）：
+      // ① 把 zusage 载荷阶段化到 resources/zusage/（NSIS 在其后打包，会安装到
+      //    <安装目录>\resources\zusage\）；② 构建期往 app.asar 入口注入 resources 相对
+      //    dynamic import 行（运行期经 process.resourcesPath 解析，安装目录用户可选故不写死）。
+      // 注入非 0 即 throw（runCommand 语义），对齐 deb 的 inject 步门禁。
+      const zusageSrc = resolve(workspaceRoot, "packaging/kylin/v10-sp1/zusage");
+      const zusageDst = resolve(context.appOutDir, "resources", "zusage");
+      runTimedSync("afterPack:stageZusagePayload", () => {
+        rmSync(zusageDst, { recursive: true, force: true });
+        cpSync(zusageSrc, zusageDst, { recursive: true });
+      });
+      const zusageAsar = resolveAppAsarPath(context);
+      runTimedSync("afterPack:injectZusageStatusbar", () =>
+        runCommand(process.execPath, [
+          resolve(zusageSrc, "inject-asar.mjs"),
+          "install-resources", zusageAsar, "zusage", "--syntax-check",
+        ]),
+      );
+      console.log(`[afterPack] zusage status bar staged at resources/zusage and injected into ${zusageAsar}`);
     }
     if (shouldPackageWindowsBrowserImportHelper) {
       runTimedSync("afterPack:signWindowsBrowserImportHelper", () =>

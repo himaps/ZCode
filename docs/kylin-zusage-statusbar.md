@@ -109,10 +109,21 @@ verify job（focal arm64 容器）──>  §8：载荷清单（硬）+ 自带 R
 
 ## Windows 侧
 
-本期不随包：Windows exe 路径未做注入（NSIS 侧改动落在与上游共享的
-electron-builder 配置上，产生合并面，不值得）。zusage 载荷随 deb 分发；
-Windows 离线机如需状态条，按后续工作项评估（Node 载荷可直接复用，
-只需在 exe 构建管线增加同构注入步）。
+随包：kylin 离线流水线的 Windows 步（`ZCODE_ENABLE_ZUSAGE_INJECTION=1`）经
+`electron-builder.config.js` 门控块在 `afterPack` 把 zusage 载荷阶段化到
+`<安装目录>\resources\zusage\`，并往 `resources/app.asar` 入口注入 **resources 相对**
+dynamic import 行（运行期经 `process.resourcesPath` 解析 `zusage/inject-main.cjs`；
+安装目录用户可选，不能写死绝对路径，故与 deb 的固定 `/opt/ZCode/zusage` 行不同）。
+注入工具复用同一 `inject-asar.mjs` 的 `install-resources` 模式（`install` 模式=deb 固定行，
+`install-resources`=Windows 资源相对行；两者剥离/识别用同一条向后兼容正则）。
+前置门禁：`Check zusage injection + fuses (win)` 步实测 app 二进制
+`EnableEmbeddedAsarIntegrityValidation=Disabled` + asar 已注入（deb 前置门禁的镜像）。
+载荷 `zusage-query.cjs` 的 db 路径经 `os.homedir()` 平台无关（Windows 落
+`%USERPROFILE%\.zcode\cli\db`），状态条本体无需 MCP。
+
+对话内 `/usage`（MCP）在 Windows 侧仍为**后续工作项**：需 `setup-user-mcp.ps1` +
+Windows 版 `register-mcp.cjs`（现写死 `/opt/ZCode/zcode`、`/opt/ZCode/zusage/usage-mcp.cjs`）
++ 指向 Windows `ZCode.exe` 的 `ELECTRON_RUN_AS_NODE` 注册。状态条本身不依赖 MCP。
 
 ## 合并上游时的核对清单（并入 docs/kylin-offline-divergences.md 例行核对）
 

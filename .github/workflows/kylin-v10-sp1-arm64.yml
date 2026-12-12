@@ -435,6 +435,9 @@ jobs:
           ZCODE_ENV: production
           ZCODE_TARGET_OS: win32
           ZCODE_TARGET_ARCH: x64
+          # zusage 状态条（fork-only）：置 1 让 electron-builder afterPack 阶段化 resources/zusage/
+          # 并往 app.asar 注入 resources 相对 import 行（见 electron-builder.config.js 门控块）。
+          ZCODE_ENABLE_ZUSAGE_INJECTION: "1"
         run: |
           # System32 前置：Git Bash 的 GNU tar 会把 D:/ 路径当远程主机
           export PATH="/c/Windows/System32:$PATH"
@@ -447,6 +450,30 @@ jobs:
             sleep 20
           done
           exit 1
+
+      # zusage 状态条（fork-only，上步 env 已触发 afterPack 注入）：事后复合校验——
+      # ① app 二进制 fuses 须 EnableEmbeddedAsarIntegrityValidation=Disabled（否则改写的 asar 不加载）；
+      # ② app.asar 已注入（resources 相对 import 行）。为 deb 侧前置门禁的 Windows 镜像。
+      - name: Check zusage injection + fuses (win)
+        shell: bash
+        run: |
+          set -uo pipefail
+          EXE="packages/desktop/dist/win-unpacked/ZCode.exe"
+          ASAR="packages/desktop/dist/win-unpacked/resources/app.asar"
+          [ -f "$EXE" ] || { echo "::error title=zusage-win ::app exe missing: $EXE"; exit 1; }
+          [ -f "$ASAR" ] || { echo "::error title=zusage-win ::app.asar missing: $ASAR"; exit 1; }
+          fuses_out=$(npx --yes -p @electron/fuses@1.0.0 -- electron-fuses read --app "$EXE" 2>&1 || true)
+          if ! printf '%s' "$fuses_out" | grep -q 'EnableEmbeddedAsarIntegrityValidation is Disabled'; then
+            echo "E: EnableEmbeddedAsarIntegrityValidation 未关闭，zusage asar 注入不可行（上游收紧了 fuse？）"
+            echo "::error title=zusage-win-fuses ::EnableEmbeddedAsarIntegrityValidation 非 Disabled；输出: $(printf '%s' "$fuses_out" | head -c 300)"
+            exit 1
+          fi
+          echo "fuses EnableEmbeddedAsarIntegrityValidation = Disabled"
+          printf '%s\n' "$fuses_out" | grep -i 'RunAsNode' || echo "(RunAsNode 行未见；状态条不依赖，仅记录)"
+          node packaging/kylin/v10-sp1/zusage/inject-asar.mjs check "$ASAR" > /tmp/zusage-win-check.txt 2>&1 || true
+          grep -q 'injection: injected' /tmp/zusage-win-check.txt \
+            || { echo "::error title=zusage-win-inject ::asar 未注入（afterPack 注入未生效？）"; cat /tmp/zusage-win-check.txt; exit 1; }
+          echo "zusage asar injected + fuses OK（win）"
 
       - name: Locate installer
         id: exe
@@ -557,9 +584,9 @@ jobs:
           - 目标系统：银河麒麟桌面 V10 SP1（2503）aarch64，glibc 2.31（focal 同源基线）
           - 产物：`ZCode-<版本>-kylin-v10-sp1-aarch64-glibc2.31-offline.deb`（应用本体 + 离线依赖闭包 + 补齐脚本）
           - 已通过：GLIBC 符号门禁（<= 2.31）、zusage 注入前置门禁（asar 入口 + fuses）与构建期注入（含入口语法自检）、focal arm64 容器安装验证（含 node:sqlite 运行时门禁 / zusage 出厂注入状态 / MCP 握手）、零升级断言（绝不升级系统组件）、ldd 零 not found
-          - 状态条：zusage token 用量状态条随包内置——app.asar 在构建期完成注入（出厂即生效，目标机零安装动作），查询走 Electron 自带 Node 运行时（node:sqlite），**不依赖目标机安装 python3/node**；未注入时自动降级（应用本体不受影响）
-          - 对话内查询（可选）：安装后由使用 ZCode 的普通用户执行 `/opt/ZCode/zusage/setup-user-mcp.sh`，启用 token_usage MCP 工具与 /usage 命令（注册经自带 Node 运行时完成，零目标机解释器依赖）
-          - Windows 离线机：本期不随包（状态条 Node 载荷仅 deb 路径注入；Windows 支持见分歧清单 §5 后续项）
+          - 状态条：zusage token 用量状态条随包内置（deb 与 Windows exe 皆然）——app.asar 在构建期完成注入（出厂即生效，目标机零安装动作），查询走 Electron 自带 Node 运行时（node:sqlite），**不依赖目标机安装 python3/node**；未注入时自动降级（应用本体不受影响）
+          - 对话内查询（可选）：deb 安装后由使用 ZCode 的普通用户执行 `/opt/ZCode/zusage/setup-user-mcp.sh`，启用 token_usage MCP 工具与 /usage 命令（注册经自带 Node 运行时完成，零目标机解释器依赖）；Windows 侧对话内 MCP 仍为后续项（状态条本身不依赖 MCP）
+          - Windows 离线机：随 `win-x64.exe` 提供状态条（载荷经 `resources/zusage/` 随包、注入行按 `process.resourcesPath` 运行时解析）
           - 不适用于：麒麟 V10 原版（glibc 2.23）、x86_64 机器
 
           ### 安装

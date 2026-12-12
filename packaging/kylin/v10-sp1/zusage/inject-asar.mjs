@@ -28,9 +28,17 @@ import { pathToFileURL } from "node:url";
 const ENTRY = "out/main/index.js";
 const ALIGN = 4;
 const BLOCK = 4194304;   // 4MB，与 Electron 的 asar 完整性块一致
-const INJECT_LINE_TMPL = (url) =>
+// 固定 URL 注入行（deb 路径）：指向 <runtimeDir>/inject-main.cjs 的 file:// 绝对路径 URL。
+const INJECT_LINE_FIXED = (url) =>
   `\n;import("${url}").then(() => null, (e) => console.error("[zusage] load failed", e));`;
-const ZUSAGE_LINE_RE = /\n;import\("[^"]*inject-main\.cjs"\)\.then\(\(\) => null, \(e\) => console\.error\("\[zusage\] load failed", e\)\);/g;
+// resources 相对注入行（Windows 路径）：安装目录是用户可选变量路径，不能写死；
+// 运行期经 process.resourcesPath + pathToFileURL 解析 <resourcesPath>/<subdir>/inject-main.cjs
+// （pathToFileURL 正确编码 Windows 空格/反斜杠）。ESM 安全的 async IIFE，单行（须匹配下方正则）。
+const INJECT_LINE_RESREL = (subdir) =>
+  `\n;(async()=>{try{const p=await import("node:path"),u=await import("node:url");await import(u.pathToFileURL(p.join(process.resourcesPath,"${subdir}","inject-main.cjs")).href)}catch(e){console.error("[zusage] load failed",e)}})();`;
+// 统一识别/剥离 zusage 注入行（匹配任何「以 \n; 开头且含 inject-main.cjs」的整行）：
+// 同时兼容旧固定 URL 行（deb 路径已注入的 asar）与新 resources 相对行，check/remove/幂等对两者都成立。
+const ZUSAGE_LINE_RE = /\n;[^\n]*inject-main\.cjs[^\n]*/g;
 
 /* ---------- asar 读写（与 patch_install.py 同款语义） ---------- */
 
@@ -165,10 +173,11 @@ function main() {
   const cmd = args[0] || "check";
   const asar = args[1];
   if (!asar || !fs.existsSync(asar)) {
-    console.error("usage: node inject-asar.mjs <install|check|remove> <app.asar> [runtimeDir] [--syntax-check]");
+    console.error("usage: node inject-asar.mjs <install|install-resources|check|remove> <app.asar> [runtimeDir|subdir] [--syntax-check]");
     process.exit(2);
   }
-  const runtimeDir = args[2] && !args[2].startsWith("--") ? path.resolve(args[2]) : null;
+  const runtimeDir = args[2] && !args[2].startsWith("--") ? path.resolve(args[2]) : null;   // install：运行时绝对目录
+  const subdir = args[2] && !args[2].startsWith("--") ? args[2] : null;                     // install-resources：resources 下子目录名（不 resolve）
   const wantSyntax = args.includes("--syntax-check");
   const tmp = `${asar}.zusage.tmp`;
 
@@ -185,14 +194,20 @@ function main() {
     console.error("install needs the runtime dir (where inject-main.cjs lives)");
     process.exit(2);
   }
+  if (cmd === "install-resources" && !subdir) {
+    console.error("install-resources needs the resources subdir (e.g. 'zusage')");
+    process.exit(2);
+  }
 
   const entry = entryBytesOf(asar).toString("utf8");
   const stripped = entry.replace(ZUSAGE_LINE_RE, "");
   let newEntry;
-  if (cmd === "install") {
-    const line = INJECT_LINE_TMPL(pathToFileURL(path.join(runtimeDir, "inject-main.cjs")).href);
+  if (cmd === "install" || cmd === "install-resources") {
+    const line = cmd === "install"
+      ? INJECT_LINE_FIXED(pathToFileURL(path.join(runtimeDir, "inject-main.cjs")).href)
+      : INJECT_LINE_RESREL(subdir);
     if (stripped + line === entry) {
-      console.log("[inject-asar] already injected with the current runtime dir (no-op)");
+      console.log(`[inject-asar] already injected (${cmd === "install" ? "fixed" : "resources-relative"}) (no-op)`);
       return;
     }
     newEntry = stripped + line;
@@ -207,7 +222,7 @@ function main() {
 
   console.log(`[inject-asar] repacking ${path.basename(asar)} (${(fs.statSync(asar).size / 1e6).toFixed(0)}MB)...`);
   repack(asar, { [`/${ENTRY}`]: Buffer.from(newEntry, "utf8") }, tmp);
-  const expect = cmd === "install";
+  const expect = cmd === "install" || cmd === "install-resources";
   if (!selfCheck(tmp, expect)) {
     console.error(`[inject-asar] self-check failed; ${tmp} kept for inspection`);
     process.exit(1);

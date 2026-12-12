@@ -52,7 +52,7 @@ GitHub Actions（`.github/workflows/kylin-v10-sp1-arm64.yml`），触发：
      --syntax-check`（幂等：strip 旧注入行 → 追加指向 `/opt/ZCode/zusage/inject-main.cjs`
      的 dynamic import 行 → 重打包 → 结构自检 + 389MB 入口 ESM 语法自检）并 `check`
      断言出厂状态——deb 内的 app.asar 出厂即带注入行。
-   - **无 Windows 手动安装资产**：zusage 载荷本期仅 deb 路径（Windows exe 未注入，见 release 说明与分歧清单 §5 后续项）。
+   - **Windows 侧现随包**：zusage 状态条也随 `win-x64.exe` 分发（`electron-builder.config.js` 门控块在 `afterPack` 阶段化载荷到 `<安装目录>\resources\zusage\` 并注入 **resources 相对** import 行，运行期经 `process.resourcesPath` 解析；`Check zusage injection + fuses (win)` 步为门禁）。**对话内 MCP（`/usage`）在 Windows 仍为后续项**（需 `setup-user-mcp.ps1` + Windows 版 `register-mcp.cjs`；状态条本体不依赖 MCP）。详见 release 说明与分歧清单 §5。
 2. **verify（arm64 `ubuntu:20.04` 容器）**
    - runner 选择：`vars.ZCODE_ARM64_RUNNER`（仓库变量，如 `ubuntu-24.04-arm`）优先；未配置时默认 `ubuntu-latest` + QEMU binfmt 模拟 arm64。
    - 流程（`verify-offline-deb.sh`）：安装前 `dpkg -l` 快照 → `dpkg -i` 离线 deb（依赖未满足属预期，断言载荷已解包）→ 执行 `install-deps.sh`（只装缺失）→ `dpkg --configure -a` 必须成功（证明 Depends 与闭包覆盖一致，postinst 在此真实运行）→ **零升级断言**（快照对比：只允许新增，任何升级/替换/删除即失败——ldd 抓不住"把 systemd 升级了"这类事故）→ **ldd 门禁**（`/opt/ZCode` 下全部 ELF 零 `not found`）→ 运行时冒烟：`ELECTRON_RUN_AS_NODE=1 zcode -e`（真机 arm64 为硬门禁；QEMU 下失败仅告警——模拟器崩溃不构成对真机的判负，如实标注）→ **zusage 断言**（§8：载荷文件清单完整为硬门禁；其余 Node 检查全部经应用自带 `ELECTRON_RUN_AS_NODE` 运行时执行——node:sqlite 运行时门禁、出厂 asar 注入状态（`inject-asar.mjs check`）、查询核心导入、MCP stdio 握手；真机硬门禁，QEMU 仅告警。容器/目标机无需 python3/node 安装）。

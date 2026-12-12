@@ -81,29 +81,41 @@ renderer main.tsx `<Root>` 的改动需保留我们的插入点。
 - 比较语义：semver/deb 中 `3.18.2-fork.1 < 3.18.3`，未来合并 `3.18.3` 基线后的构建
   版本号自然大于现有 fork 构建，安装升级路径正常。
 
-## 5. 麒麟离线 deb 内置 zusage 状态条（`4.2.0-fork.2` 起）
+## 5. 麒麟离线 deb + Windows exe 内置 zusage 状态条（deb：`4.2.0-fork.2` 起；Windows：`4.2.0-fork.3` 起）
 
-zusage（「ZCode Token 用量状态栏」，MIT）随离线 deb 分发：载荷在
+zusage（「ZCode Token 用量状态栏」，MIT）随离线 deb **与** Windows exe 分发：载荷在
 `packaging/kylin/v10-sp1/zusage/`（vendored 固定 commit，见该目录 `PROVENANCE.md`），
 **Node 移植版（零外部运行时）**：`resources/app.asar` 在 **CI 构建期** 经
-`inject-asar.mjs` 完成注入（deb 出厂即带注入行，目标机零安装动作，升级无需重放注入）；
+`inject-asar.mjs` 完成注入（出厂即带注入行，目标机零安装动作，升级无需重放注入）；
 查询核心 `zusage-query.cjs` 在主进程内用 Electron 自带 Node 运行时的 `node:sqlite`
 只读查询应用自身 db，目标机**不需要**安装 python3/node；MCP 注册与
 `/usage` 命令为用户级可选件（`setup-user-mcp.sh` 一键启用，注册经自带
-`ELECTRON_RUN_AS_NODE` 运行时完成）；Windows 侧本期不随包（exe 路径延后）。
-应用源码零改动，全部落点都在
-`packaging/kylin/`、`docs/kylin-*` 与 `.github/workflows/kylin-*`（fork-only，无合并冲突面）。
+`ELECTRON_RUN_AS_NODE` 运行时完成）；**Windows 侧现随包**（`electron-builder.config.js`
+门控块在 `afterPack` 阶段化载荷到 `<安装目录>\resources\zusage\` + 注入 **resources 相对**
+import 行，运行期经 `process.resourcesPath` 解析，安装目录用户可选故不写死；deb 侧仍用固定
+`/opt/ZCode/zusage` 行，同一 `inject-asar.mjs` 的 `install` / `install-resources` 两种模式，
+剥离/识别用同一条向后兼容正则）；**对话内 `/usage`（MCP）在 Windows 仍为后续项**
+（需 `setup-user-mcp.ps1` + Windows 版 `register-mcp.cjs`，现写死 `/opt/ZCode` 路径）。
+应用源码零改动；落点在 `packaging/kylin/`、`docs/kylin-*`、`.github/workflows/kylin-*`
+（fork-only）与 **`packages/desktop/electron-builder.config.js` 的一个 env 门控块**
+（`ZCODE_ENABLE_ZUSAGE_INJECTION=1` 才生效，上游/其它构建不设 → 惰性，合并面 = 该门控块本身，
+合并时若上游改动 afterPack/extraResources 需保留此块）。
 设计全文与失败路径见 `docs/kylin-zusage-statusbar.md`，规范更新见
 `docs/kylin-v10-sp1-offline-deb.md`。
 
 - **构建期门禁（自动）**：
-  - `Check zusage preconditions` 步实测 asar 入口 `out/main/index.js` 存在
+  - deb：`Check zusage preconditions` 步实测 asar 入口 `out/main/index.js` 存在
     （Node 归一化判定，分隔符方言无关）+ fuses `EnableEmbeddedAsarIntegrityValidation`
     为 Disabled（`electron-fuses read --app`；4.2.0/Electron 44.7.0 官方二进制实测关、
     RunAsNode 开），任一不满足即挡下发布。
-  - `Inject zusage status bar into app.asar (build time)` 步执行
+  - deb：`Inject zusage status bar into app.asar (build time)` 步执行
     `inject-asar.mjs install --syntax-check`（幂等：strip 旧行 → 追加 → 重打包 →
     结构自检 + 入口 ESM 语法自检）并 `check` 断言出厂状态。
+  - Windows：`afterPack`（`ZCODE_ENABLE_ZUSAGE_INJECTION=1`）阶段化 `resources/zusage/` +
+    `inject-asar.mjs install-resources --syntax-check`（非 0 即构建失败）；
+    `Check zusage injection + fuses (win)` 步实测 `win-unpacked/ZCode.exe`
+    `EnableEmbeddedAsarIntegrityValidation=Disabled` + `resources/app.asar` 已注入
+    （deb 前置门禁的镜像）。
   - `verify-offline-deb.sh` §8：载荷文件清单完整（硬门禁）；node:sqlite 运行时门禁、
     出厂 asar 注入状态、查询核心导入、MCP stdio 握手均经应用自带 `ELECTRON_RUN_AS_NODE`
     运行时执行（真机硬门禁，QEMU 仅告警）。
